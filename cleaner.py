@@ -163,6 +163,95 @@ def _iter_files(rule, root):
                     continue
 
 
+WORKERS = 8  # Windows file operations wait on the disk and on antivirus: 8 threads run about 3x faster
+
+
+def _scan_dir(d, now, min_age):
+    """Files old enough in one folder, and its subfolders (links are never followed)."""
+    files, dirs = [], []
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                try:
+                    st = e.stat(follow_symlinks=False)
+                    if st.st_file_attributes & 0x400:  # reparse point
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        dirs.append(e.path)
+                    elif now - st.st_mtime >= min_age:
+                        files.append((e.path, st.st_size))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return files, dirs
+
+
+def _scan(rule, root, pool):
+    """(files, folder levels) the rule would remove under root. Folders of one level are read in parallel.
+
+    Gives the same files as _iter_files; levels[0] is [root], levels[1] its subfolders, and so on."""
+    if rule.get("mode") == "files" or not os.path.isdir(root):
+        return list(_iter_files(rule, root)), []
+    now, min_age = time.time(), rule.get("min_age_hours", 0) * 3600
+    files, levels, frontier = [], [], [root]
+    while frontier:
+        levels.append(frontier)
+        nxt = []
+        for f, d in pool.map(lambda p: _scan_dir(p, now, min_age), frontier):
+            files += f
+            nxt += d
+        frontier = nxt
+    return files, levels
+
+
+def _delete_files(files, pool):
+    """Delete files, one folder per thread (threads in the same folder wait on each other).
+    Returns {path: deleted}."""
+    by_dir = {}
+    for p, _ in files:
+        by_dir.setdefault(os.path.dirname(p), []).append(p)
+
+    def run(paths):
+        out = []
+        for p in paths:
+            try:
+                _force_remove(p)
+                out.append((p, True))
+            except OSError:
+                out.append((p, False))  # usually in use by a running app
+        return out
+
+    done = {}
+    for part in pool.map(run, by_dir.values()):
+        done.update(part)
+    return done
+
+
+def _remove_empty_levels(levels, pool):
+    """Remove the emptied subfolders, deepest first; the rule's folder itself stays."""
+    def rmdir(p):
+        try:
+            os.rmdir(p)
+        except OSError:
+            pass  # not empty: holds files in use or too new
+    for level in reversed(levels[1:]):
+        list(pool.map(rmdir, level))
+
+
+def wipe_tree(root):
+    """Delete the files and folders under root in parallel, root included. Links inside are left alone
+    (not followed), as is anything that can't be deleted: the caller finishes or reports those."""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        files, levels = _scan({}, root, pool)
+        _delete_files(files, pool)
+        _remove_empty_levels(levels, pool)
+    try:
+        os.rmdir(root)
+    except OSError:
+        pass
+
+
 def measure_rule(rule):
     item = {k: rule.get(k) for k in ("id", "group", "name", "description", "level", "delete", "admin")}
     item["admin"] = bool(rule.get("admin"))
@@ -186,7 +275,7 @@ def measure_rule(rule):
             pass
         return item
     for target in _targets(rule):
-        size = count = 0
+        size = count = 0  # measure_all already runs 8 rules at once: walking each in parallel too is slower
         for _, sz in _iter_files(rule, target):
             size += sz
             count += 1
@@ -213,16 +302,6 @@ def _force_remove(path):
         os.remove(path)
 
 
-def _remove_empty_dirs(root):
-    for dirpath, dirnames, filenames in os.walk(root, topdown=False):
-        if os.path.normcase(dirpath) == os.path.normcase(root):
-            continue
-        try:
-            os.rmdir(dirpath)
-        except OSError:
-            pass
-
-
 def clean_rule(rule):
     result = {"id": rule["id"], "name": rule["name"], "freed": 0, "removed": 0, "failed": 0}
     kind = rule.get("type")
@@ -237,19 +316,19 @@ def clean_rule(rule):
         return result
     recycle = rule.get("delete") == "recycle"
     for target in _targets(rule):
-        for path, size in list(_iter_files(rule, target)):
-            try:
-                if recycle:
-                    if not winapi.send_to_recycle_bin(path):
-                        raise OSError("recycle failed")
+        with ThreadPoolExecutor(WORKERS) as pool:
+            files, levels = _scan(rule, target, pool)
+            if recycle:
+                gone = winapi.recycle_many([p for p, _ in files])  # one shell call per 500 files, not per file
+            else:
+                gone = _delete_files(files, pool)
+            for path, size in files:
+                if gone.get(path):
+                    result["freed"] += size
+                    result["removed"] += 1
                 else:
-                    _force_remove(path)
-                result["freed"] += size
-                result["removed"] += 1
-            except OSError:
-                result["failed"] += 1  # usually in use by a running app
-        if rule.get("mode") != "files" and os.path.isdir(target):
-            _remove_empty_dirs(target)
+                    result["failed"] += 1  # usually in use by a running app
+            _remove_empty_levels(levels, pool)
     return result
 
 
@@ -270,16 +349,18 @@ def clean(rule_ids):
 
 def recycle_paths(paths):
     """Explorer view: move user-picked files/folders to the Recycle Bin, never protected ones."""
-    results = []
+    results, allowed = [], []
     for p in paths:
         reason = is_protected(p)
         if reason:
             results.append({"path": p, "ok": False, "reason": reason})
-            continue
-        if not os.path.exists(p):
+        elif not os.path.exists(p):
             results.append({"path": p, "ok": False, "reason": "Not found"})
-            continue
-        ok = winapi.send_to_recycle_bin(p)
+        else:
+            allowed.append(p)
+    moved = winapi.recycle_many(allowed)
+    for p in allowed:
+        ok = moved.get(p, False)
         results.append({"path": p, "ok": ok, "reason": None if ok else "Could not move (in use or no permission)"})
         if ok:
             log_action("recycle", path=p)

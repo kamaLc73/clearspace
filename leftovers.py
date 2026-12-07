@@ -361,7 +361,7 @@ class LeftoverFinder:
     def remove(self, paths):
         known = {os.path.normcase(i["path"]): i for i in self.items}
         ctx = None
-        results = []
+        results, allowed = [], []
         for p in paths:
             it = known.get(os.path.normcase(p))
             if not it:
@@ -377,7 +377,10 @@ class LeftoverFinder:
             if reason:
                 results.append({"path": p, "ok": False, "reason": reason})
                 continue
-            ok = winapi.send_to_recycle_bin(p)
+            allowed.append((p, it))
+        moved = winapi.recycle_many([p for p, _ in allowed])
+        for p, it in allowed:
+            ok = moved.get(p, False)
             results.append({"path": p, "ok": ok, "reason": None if ok else "Could not move (in use or no permission)"})
             if ok:
                 cleaner.log_action("recycle", path=p, name=f"Leftover folder {it['name']}", freed=it["size"])

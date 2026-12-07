@@ -20,6 +20,7 @@ import time
 import urllib.request
 import webbrowser
 import winreg
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -73,6 +74,19 @@ def measure_junk():
         junk_cache["data"] = cleaner.measure_all()
     finally:
         junk_cache["running"] = False
+
+
+def remeasure_junk(ids):
+    """After a clean, measure again only what was cleaned (and the Recycle Bin), not every item."""
+    data = junk_cache["data"]
+    if data is None or junk_cache["running"]:
+        threading.Thread(target=measure_junk, daemon=True).start()
+        return
+    rules = [r for r in cleaner.load_rules() if r["id"] in ids or r.get("type") == "recycle_bin"]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        fresh = {m["id"]: m for m in pool.map(cleaner.measure_rule, rules)}
+    data["items"] = [fresh.get(it["id"], it) for it in data["items"]]
+    data["measured_at"] = time.time()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -218,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if route == "clean":
                 results = cleaner.clean(body.get("ids", []))
-                threading.Thread(target=measure_junk, daemon=True).start()
+                remeasure_junk(set(body.get("ids", [])))
                 return self._json({"results": results})
             if route == "recycle":
                 return self._json({"results": cleaner.recycle_paths(body.get("paths", []))})

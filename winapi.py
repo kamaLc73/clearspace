@@ -69,16 +69,46 @@ FOF_NOERRORUI = 0x0400
 FOF_WANTNUKEWARNING = 0x4000
 
 
-def send_to_recycle_bin(path: str) -> bool:
-    """Move a file or folder to the Recycle Bin. Returns True on success."""
+RECYCLE_BATCH = 500
+
+
+def _recycle_call(paths):
     op = SHFILEOPSTRUCTW()
     op.wFunc = FO_DELETE
-    op.pFrom = os.path.abspath(path) + "\0\0"  # must be double-null terminated
-    # FOF_WANTNUKEWARNING: if the file is too big for the Recycle Bin, Windows asks before
-    # deleting it permanently instead of silently destroying it.
+    op.pFrom = "\0".join(paths) + "\0\0"
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING
-    result = shell32.SHFileOperationW(ctypes.byref(op))
-    return result == 0 and not op.fAnyOperationsAborted and not os.path.exists(path)
+    shell32.SHFileOperationW(ctypes.byref(op))
+
+
+def can_delete(path: str) -> bool:
+    """False if Windows would refuse to delete or move this file now (open without delete sharing, or
+    no permission). Asks for delete access only, so antivirus doesn't scan the file."""
+    h = _k32.CreateFileW(path, 0x00010000, 7, None, 3, 0x02200000, None)  # DELETE, share all, OPEN_EXISTING,
+    if h == wintypes.HANDLE(-1).value or h is None:                       # backup semantics + reparse point
+        return False
+    _k32.CloseHandle(h)
+    return True
+
+
+def recycle_many(paths):
+    """Move many files or folders to the Recycle Bin in a few shell calls. Returns {path: moved}.
+
+    One call costs about 0.1 s whatever it holds, so one call per file made large cleanups take
+    minutes. Files in use are left out first. A call still stops at the first item it can't move
+    (each such stop costs about 1 s); that item is marked failed and the rest go in the next call."""
+    originals = list(paths)
+    paths = list(dict.fromkeys(os.path.abspath(p) for p in originals))
+    done = {p: False for p in paths}
+    todo = [p for p in paths if os.path.lexists(p) and (not os.path.isfile(p) or can_delete(p))]
+    for i in range(0, len(todo), RECYCLE_BATCH):
+        group = todo[i:i + RECYCLE_BATCH]
+        while group:
+            _recycle_call(group)
+            left = [p for p in group if os.path.lexists(p)]
+            for p in group:
+                done[p] = p not in left
+            group = left[1:]  # items are handled in order: left[0] stopped the call
+    return {p: done[os.path.abspath(p)] for p in originals}
 
 
 class SHQUERYRBINFO(ctypes.Structure):

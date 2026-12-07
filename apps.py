@@ -534,13 +534,16 @@ class Uninstaller:
             raise ValueError("No leftovers recorded for this program")
         picked = [x for x in r["leftovers"] if x["id"] in set(ids)]
         ctx = leftovers.Context(programs=self._remaining({"key": key}))
-        results = []
+        results, allowed = [], []
         for it in (x for x in picked if x["kind"] == "folder"):
             reason = ctx.in_use(it["path"])
             if reason:
                 results.append({"path": it["path"], "ok": False, "reason": reason})
-                continue
-            ok = winapi.send_to_recycle_bin(it["path"])
+            else:
+                allowed.append(it)
+        moved = winapi.recycle_many([it["path"] for it in allowed])
+        for it in allowed:
+            ok = moved.get(it["path"], False)
             results.append({"path": it["path"], "ok": ok, "reason": None if ok else
                             "Could not move (in use, or needs administrator permission)"})
             if ok:
