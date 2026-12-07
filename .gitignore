@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+
+# PyInstaller output (tools/build_exe.py)
+build/
+dist/
+*.spec
+
+# Local data written when running from source (DATA_DIR is the project folder in dev)
+logs/
+history/
+backups/
+dism/
+startup_services.json
+dupes_cache.db
+*.sqlite
+*.db

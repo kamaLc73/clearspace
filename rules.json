@@ -1,0 +1,146 @@
+{
+  "_help": "Cleanup rules. level: safe (regenerated automatically) | review (check first). mode: contents (empty the folder, keep it) | files (only files matching 'extensions'). delete: permanent | recycle. Paths accept %ENV% variables and * wildcards.",
+  "rules": [
+    {
+      "id": "user_temp", "group": "System junk", "name": "Temporary files",
+      "description": "Files apps left in your Temp folder. Files in use are skipped.",
+      "level": "safe", "delete": "permanent", "mode": "contents", "min_age_hours": 24,
+      "paths": ["%TEMP%"]
+    },
+    {
+      "id": "windows_temp", "group": "System junk", "name": "Windows temporary files",
+      "description": "Windows' own Temp folder. Needs administrator.",
+      "level": "safe", "delete": "permanent", "mode": "contents", "min_age_hours": 24, "admin": true,
+      "paths": ["%WINDIR%\\Temp"]
+    },
+    {
+      "id": "update_cache", "group": "System junk", "name": "Windows Update downloads",
+      "description": "Installer files of updates already applied. Windows downloads them again if needed.",
+      "level": "safe", "delete": "permanent", "mode": "contents", "min_age_hours": 72, "admin": true,
+      "paths": ["%WINDIR%\\SoftwareDistribution\\Download"]
+    },
+    {
+      "id": "delivery_optimization", "group": "System junk", "name": "Delivery Optimization cache",
+      "description": "Update pieces Windows keeps to share with other PCs. Windows downloads them again if needed. Needs administrator.",
+      "level": "safe", "delete": "permanent", "mode": "contents", "admin": true,
+      "paths": ["%WINDIR%\\ServiceProfiles\\NetworkService\\AppData\\Local\\Microsoft\\Windows\\DeliveryOptimization\\Cache"]
+    },
+    {
+      "id": "crash_dumps", "group": "System junk", "name": "Crash dumps & error reports",
+      "description": "Memory dumps and reports saved when apps crash.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\CrashDumps", "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportArchive",
+                "%LOCALAPPDATA%\\Microsoft\\Windows\\WER\\ReportQueue",
+                "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportArchive", "%PROGRAMDATA%\\Microsoft\\Windows\\WER\\ReportQueue"]
+    },
+    {
+      "id": "shader_cache", "group": "System junk", "name": "Graphics shader cache",
+      "description": "Compiled shaders from DirectX and GPU drivers. Rebuilt automatically (first game launch may be slower).",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\D3DSCache", "%LOCALAPPDATA%\\NVIDIA\\DXCache", "%LOCALAPPDATA%\\NVIDIA\\GLCache",
+                "%LOCALAPPDATA%\\AMD\\DxCache", "%LOCALAPPDATA%\\AMD\\GLCache", "%LOCALAPPDATA%\\AMD\\DxcCache",
+                "%LOCALAPPDATA%\\Intel\\ShaderCache"]
+    },
+    {
+      "id": "chrome_cache", "group": "Browsers", "name": "Chrome cache",
+      "description": "Cached web pages and images. Close Chrome first. Passwords, history and cookies are not touched.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Cache", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\Code Cache",
+                "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\*\\GPUCache", "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\ShaderCache",
+                "%LOCALAPPDATA%\\Google\\Chrome\\User Data\\GrShaderCache"]
+    },
+    {
+      "id": "edge_cache", "group": "Browsers", "name": "Edge cache",
+      "description": "Cached web pages and images. Close Edge first. Passwords, history and cookies are not touched.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Cache", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\Code Cache",
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\*\\GPUCache", "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\ShaderCache",
+                "%LOCALAPPDATA%\\Microsoft\\Edge\\User Data\\GrShaderCache"]
+    },
+    {
+      "id": "brave_cache", "group": "Browsers", "name": "Brave cache",
+      "description": "Cached web pages and images. Close Brave first.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Cache",
+                "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\Code Cache",
+                "%LOCALAPPDATA%\\BraveSoftware\\Brave-Browser\\User Data\\*\\GPUCache"]
+    },
+    {
+      "id": "opera_cache", "group": "Browsers", "name": "Opera cache",
+      "description": "Cached web pages and images. Close Opera first.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\Opera Software\\*\\Cache", "%APPDATA%\\Opera Software\\*\\Code Cache"]
+    },
+    {
+      "id": "firefox_cache", "group": "Browsers", "name": "Firefox cache",
+      "description": "Cached web pages and images. Close Firefox first.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\Mozilla\\Firefox\\Profiles\\*\\cache2"]
+    },
+    {
+      "id": "app_caches", "group": "Apps", "name": "Discord, VS Code, Spotify & Teams caches",
+      "description": "Web caches of desktop apps. Close the apps first.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%APPDATA%\\discord\\Cache", "%APPDATA%\\discord\\Code Cache", "%APPDATA%\\discord\\GPUCache",
+                "%APPDATA%\\Code\\Cache", "%APPDATA%\\Code\\CachedData", "%APPDATA%\\Code\\CachedExtensionVSIXs",
+                "%APPDATA%\\Code\\Code Cache", "%APPDATA%\\Code\\GPUCache",
+                "%LOCALAPPDATA%\\Spotify\\Data", "%APPDATA%\\Microsoft\\Teams\\Cache"]
+    },
+    {
+      "id": "launcher_caches", "group": "Apps", "name": "Game launcher caches & logs",
+      "description": "Web caches and logs from Steam and Epic Games. Games and saves are not touched.",
+      "level": "safe", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\Steam\\htmlcache", "%PROGRAMFILES(X86)%\\Steam\\appcache\\httpcache",
+                "%PROGRAMFILES(X86)%\\Steam\\logs", "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\webcache*",
+                "%LOCALAPPDATA%\\EpicGamesLauncher\\Saved\\Logs"]
+    },
+    {
+      "id": "pip_cache", "group": "Developer", "name": "Python pip & uv cache",
+      "description": "Downloaded Python packages. Re-downloaded on next install.",
+      "level": "review", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\pip\\cache", "%LOCALAPPDATA%\\uv\\cache"]
+    },
+    {
+      "id": "node_cache", "group": "Developer", "name": "npm & Yarn cache",
+      "description": "Downloaded Node packages. Re-downloaded on next install.",
+      "level": "review", "delete": "permanent", "mode": "contents",
+      "paths": ["%LOCALAPPDATA%\\npm-cache", "%LOCALAPPDATA%\\Yarn\\Cache"]
+    },
+    {
+      "id": "jvm_dotnet_cache", "group": "Developer", "name": "Gradle & NuGet cache",
+      "description": "Java and .NET packages. Re-downloaded on next build (slower first build).",
+      "level": "review", "delete": "permanent", "mode": "contents",
+      "paths": ["%USERPROFILE%\\.gradle\\caches", "%USERPROFILE%\\.nuget\\packages"]
+    },
+    {
+      "id": "ml_cache", "group": "Developer", "name": "AI model downloads",
+      "description": "Hugging Face and PyTorch model files. Can be huge; re-downloaded when a project needs them.",
+      "level": "review", "delete": "recycle", "mode": "contents",
+      "paths": ["%USERPROFILE%\\.cache\\huggingface", "%USERPROFILE%\\.cache\\torch"]
+    },
+    {
+      "id": "old_downloads", "group": "Personal", "name": "Old installers & archives in Downloads",
+      "description": "Installers, ISOs and archives in Downloads older than 30 days. Sent to the Recycle Bin.",
+      "level": "review", "delete": "recycle", "mode": "files", "min_age_hours": 720,
+      "extensions": [".exe", ".msi", ".iso", ".zip", ".7z", ".rar", ".tar", ".gz", ".msix", ".appx", ".img", ".dmg"],
+      "paths": ["%USERPROFILE%\\Downloads"]
+    },
+    {
+      "id": "recycle_bin", "group": "Personal", "name": "Recycle Bin",
+      "description": "Files you already deleted. Emptying it is permanent.",
+      "level": "review", "type": "recycle_bin"
+    },
+    {
+      "id": "wsl_docker", "group": "Info", "name": "WSL & Docker disks",
+      "description": "Virtual disks only grow. Shrink them in the WSL & Docker view.",
+      "level": "info",
+      "paths": ["%LOCALAPPDATA%\\Docker\\wsl\\disk\\*.vhdx", "%LOCALAPPDATA%\\Docker\\wsl\\data\\*.vhdx",
+                "%LOCALAPPDATA%\\Packages\\*\\LocalState\\ext4.vhdx", "%LOCALAPPDATA%\\wsl\\*\\ext4.vhdx"]
+    },
+    {
+      "id": "hibernation", "group": "Info", "name": "Hibernation file",
+      "description": "Used by hibernate and Fast Startup. Change it in the Hibernation and page file view.",
+      "level": "info", "type": "root_file", "file": "hiberfil.sys"
+    }
+  ]
+}

@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="token" content="__TOKEN__">
+  <title>Clearspace</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+
+  <div class="menubar">
+    <div class="menu"><button class="menu-btn">File</button>
+      <div class="dropdown">
+        <button data-cmd="admin" id="m-admin">Restart as administrator</button>
+        <hr>
+        <button data-cmd="exit">Exit</button>
+      </div>
+    </div>
+    <div class="menu"><button class="menu-btn">View</button>
+      <div class="dropdown">
+        <button data-cmd="refresh">Refresh<span class="key">F5</span></button>
+        <hr>
+        <button data-cmd="theme-dark" id="m-dark" class="check">Dark theme</button>
+        <button data-cmd="theme-light" id="m-light" class="check">Light theme</button>
+      </div>
+    </div>
+    <div class="menu"><button class="menu-btn">Tools</button>
+      <div class="dropdown">
+        <button data-tool="disk_cleanup">Windows Disk Cleanup</button>
+        <button data-tool="storage_sense">Storage Sense settings</button>
+        <button data-tool="apps_settings">Installed apps</button>
+        <hr>
+        <button data-tool="component_analyze">Analyze component store (DISM)</button>
+        <button data-tool="component_cleanup">Clean up component store (DISM)</button>
+      </div>
+    </div>
+    <div class="menu"><button class="menu-btn">Help</button>
+      <div class="dropdown">
+        <button data-cmd="about">About Clearspace</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="body">
+    <nav class="nav">
+      <div class="nav-h">Analyze</div>
+      <button data-view="drives" class="active">Drives</button>
+      <button data-view="usage">Disk usage</button>
+      <div class="nav-h">Clean</div>
+      <button data-view="junk">Junk files</button>
+      <button data-view="browsers">Browsers</button>
+      <button data-view="winupdate">Windows Update files</button>
+      <button data-view="apps">Installed programs</button>
+      <button data-view="leftovers">Program leftovers</button>
+      <button data-view="dupes">Duplicate files</button>
+      <button data-view="stale">Old large files</button>
+      <button data-view="projects">Project build folders</button>
+      <button data-view="sysfiles">Hibernation and page file</button>
+      <button data-view="vdisks">WSL and Docker disks</button>
+      <div class="nav-h">Speed up</div>
+      <button data-view="startup">Startup programs</button>
+      <div class="nav-h">Records</div>
+      <button data-view="log">Activity log</button>
+    </nav>
+
+    <main>
+      <!-- DRIVES -->
+      <section id="view-drives" class="view active">
+        <div class="head"><h1>Drives</h1><p>Space used on each drive.</p></div>
+        <div class="content pad">
+          <table class="grid" id="drives-table">
+            <thead><tr>
+              <th style="width:60px">Drive</th><th>Label</th><th style="width:100px">File system</th>
+              <th class="num" style="width:96px">Capacity</th><th class="num" style="width:96px">Used</th><th class="num" style="width:96px">Free</th>
+              <th style="width:24%">Used</th><th style="width:96px"></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+          <fieldset class="box">
+            <legend>Cleanup</legend>
+            <table class="kv">
+              <tr><td>Junk files marked Safe</td><td class="num" id="sum-safe">Measuring</td></tr>
+              <tr><td>Junk files to review</td><td class="num" id="sum-review">Measuring</td></tr>
+              <tr><td>Recycle Bin</td><td class="num" id="sum-bin"></td></tr>
+            </table>
+            <div class="box-actions"><button class="btn" data-goto="junk">Open Junk files</button></div>
+          </fieldset>
+        </div>
+      </section>
+
+      <!-- DISK USAGE -->
+      <section id="view-usage" class="view">
+        <div class="head"><h1>Disk usage</h1><p>Sizes of folders and files under a drive or folder.</p></div>
+        <div class="toolbar">
+          <label>Location</label>
+          <input id="scan-path" type="text" list="places" spellcheck="false" class="path">
+          <button id="scan-btn" class="btn primary">Scan</button>
+          <button id="scan-cancel" class="btn" disabled>Stop</button>
+          <span class="spacer"></span>
+          <span id="fast-note" class="note"></span>
+        </div>
+        <div id="scan-progress" class="progress hidden">
+          <div class="pbar"><i id="sp-bar"></i></div><span id="sp-text"></span>
+        </div>
+        <div class="tabs">
+          <button class="tab active" data-tab="folders">Folders</button>
+          <button class="tab" data-tab="largest">Largest files</button>
+          <button class="tab" data-tab="types">File types</button>
+          <button class="tab" data-tab="changes">Changes</button>
+        </div>
+        <div id="tab-folders" class="tab-panel active split-v">
+          <div class="pathbar">
+            <button id="up-btn" class="btn small" disabled title="Parent folder (Backspace)">Up</button>
+            <div id="crumbs" class="crumbs"></div>
+            <span id="folder-meta" class="meta"></span>
+          </div>
+          <div class="content" id="items-wrap">
+            <table class="grid sortable" id="items-table">
+              <thead><tr>
+                <th data-key="name">Name</th><th data-key="size" class="num" style="width:96px">Size</th>
+                <th style="width:22%">% of folder</th>
+                <th data-key="files" class="num" style="width:90px">Files</th><th data-key="mtime" class="num" style="width:104px">Modified</th>
+              </tr></thead>
+              <tbody><tr class="placeholder"><td colspan="5">Choose a location and press Scan.</td></tr></tbody>
+            </table>
+          </div>
+          <div id="treemap" class="treemap"></div>
+        </div>
+        <div id="tab-largest" class="tab-panel">
+          <div class="content">
+            <table class="grid sortable" id="largest-table">
+              <thead><tr>
+                <th data-key="name" style="width:34%">Name</th><th data-key="folder">Folder</th>
+                <th data-key="size" class="num" style="width:96px">Size</th><th data-key="mtime" class="num" style="width:104px">Modified</th>
+              </tr></thead>
+              <tbody><tr class="placeholder"><td colspan="4">No scan yet.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="tab-types" class="tab-panel">
+          <div class="content">
+            <table class="grid" id="types-table">
+              <thead><tr><th>Type</th><th class="num" style="width:110px">Files</th><th class="num" style="width:110px">Size</th><th style="width:40%">Share</th></tr></thead>
+              <tbody><tr class="placeholder"><td colspan="4">No scan yet.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="tab-changes" class="tab-panel">
+          <div class="pathbar">
+            <label>Compare</label>
+            <select id="hist-old"></select>
+            <label>with</label>
+            <select id="hist-new"></select>
+            <span id="hist-sum" class="meta"></span>
+          </div>
+          <div class="content">
+            <table class="grid sortable" id="changes-table">
+              <thead><tr>
+                <th data-key="folder">Folder (inside the scanned location)</th><th data-key="old" class="num" style="width:110px">Before</th>
+                <th data-key="new" class="num" style="width:110px">After</th><th data-key="change" class="num" style="width:110px">Change</th>
+              </tr></thead>
+              <tbody><tr class="placeholder"><td colspan="4">Scan a location to start its history.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="details">Each finished scan is saved. Folders are listed where the change happened, not every parent above them.</div>
+        </div>
+        <div class="actionbar">
+          <span id="usage-sel" class="sel-text">No item selected</span>
+          <span class="spacer"></span>
+          <button id="usage-reveal" class="btn" disabled>Show in Explorer</button>
+          <button id="usage-recycle" class="btn" disabled>Move to Recycle Bin</button>
+        </div>
+      </section>
+
+      <!-- JUNK FILES -->
+      <section id="view-junk" class="view">
+        <div class="head"><h1>Junk files</h1><p>Caches, temporary files and leftovers. Items rated Safe are recreated by Windows or the app that made them.</p></div>
+        <div class="toolbar">
+          <button id="junk-refresh" class="btn">Analyze again</button>
+          <button id="sched-btn" class="btn">Schedule…</button>
+          <span id="sched-text" class="muted"></span>
+          <span class="spacer"></span>
+          <span id="admin-note" class="note hidden">Some items need administrator rights.
+            <button class="btn small" data-cmd="admin">Restart as administrator</button></span>
+        </div>
+        <div class="content">
+          <table class="grid" id="junk-table">
+            <thead><tr>
+              <th class="cb"><input type="checkbox" id="junk-all" title="Select all available"></th>
+              <th>Item</th><th class="num" style="width:100px">Files</th><th class="num" style="width:110px">Size</th><th style="width:120px">Removal</th><th style="width:90px">Rating</th>
+            </tr></thead>
+            <tbody><tr class="placeholder"><td colspan="6">Measuring…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="details" id="junk-details">Select an item to see what it contains.</div>
+        <div class="actionbar">
+          <span id="junk-sel" class="sel-text"></span>
+          <span class="spacer"></span>
+          <button id="clean-btn" class="btn primary" disabled>Clean</button>
+        </div>
+      </section>
+
+      <!-- STARTUP PROGRAMS -->
+      <section id="view-startup" class="view">
+        <div class="head"><h1>Startup programs</h1><p>Programs, scheduled tasks and services that start with Windows or when you sign in (Microsoft's own are not listed). Turning one off stops it from starting by itself; it stays installed and you can still open it. Turning it on again restores it.</p></div>
+        <div class="toolbar">
+          <label>Show</label>
+          <select id="su-show"><option value="all">All</option><option value="on">Turned on</option><option value="off">Turned off</option></select>
+          <select id="su-kind"><option value="all">All types</option><option value="programs">Programs</option><option value="task">Scheduled tasks</option><option value="service">Services</option></select>
+          <span class="spacer"></span>
+          <span id="su-admin" class="note hidden">Run as administrator to see startup delays.
+            <button class="btn small" data-cmd="admin">Restart as administrator</button></span>
+          <button id="su-refresh" class="btn">Check again</button>
+        </div>
+        <div class="subbar"><span id="su-sum"></span></div>
+        <div class="content">
+          <table class="grid sortable" id="su-table">
+            <thead><tr>
+              <th data-key="name">Name</th><th data-key="publisher" style="width:22%">Publisher</th>
+              <th data-key="on" style="width:76px">Status</th>
+              <th data-key="mem" class="num" style="width:110px">Memory now</th>
+              <th data-key="delay" class="num delay" style="width:110px">Startup delay</th>
+              <th data-key="type" style="width:120px">Type</th>
+            </tr></thead>
+            <tbody><tr class="placeholder"><td colspan="6">Reading startup programs…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="details" id="su-details">Select a program to see how it starts.</div>
+        <div class="actionbar">
+          <span id="su-sel" class="sel-text">No program selected</span>
+          <span class="spacer"></span>
+          <button id="su-open" class="btn" disabled>Open file location</button>
+          <button id="su-toggle" class="btn primary" disabled>Turn off</button>
+        </div>
+      </section>
+
+      <!-- WINDOWS UPDATE FILES -->
+      <section id="view-winupdate" class="view">
+        <div class="head"><h1>Windows Update files</h1><p>After updates, Windows keeps old versions of its components in C:\Windows\WinSxS. Explorer shows that folder much larger than it is, because most of it is shared with Windows itself. DISM, Windows' own servicing tool, measures it and removes old versions safely. Needs administrator permission.</p></div>
+        <div class="toolbar">
+          <button id="wu-analyze" class="btn">Analyze</button>
+        </div>
+        <div id="wu-progress" class="progress hidden"><span id="wu-text"></span></div>
+        <div class="content pad">
+          <fieldset class="box">
+            <legend>Component store (WinSxS)</legend>
+            <table class="kv" id="wu-store"></table>
+            <p id="wu-advice"></p>
+            <label class="check"><input type="checkbox" id="wu-reset"> Also make installed updates permanent (/ResetBase)</label>
+            <p class="muted">Frees more space, but installed updates can no longer be uninstalled.</p>
+            <div class="box-actions"><button id="wu-clean" class="btn primary">Clean up</button></div>
+          </fieldset>
+          <fieldset class="box">
+            <legend>Other update files</legend>
+            <table class="kv" id="wu-other"></table>
+            <div class="box-actions"><button id="wu-junk" class="btn">Clean these in Junk files</button></div>
+          </fieldset>
+        </div>
+      </section>
+
+      <!-- BROWSERS -->
+      <section id="view-browsers" class="view">
+        <div class="head"><h1>Browsers</h1><p>Cache, offline site data, history and cookies of each browser profile. Passwords, bookmarks, extensions and settings are never touched. A browser must be closed before it is cleaned.</p></div>
+        <div class="toolbar">
+          <label>Remove</label>
+          <label class="check"><input type="checkbox" data-kind="cache" checked> Cache</label>
+          <label class="check"><input type="checkbox" data-kind="offline" checked> Offline site data</label>
+          <label class="check"><input type="checkbox" data-kind="history"> History</label>
+          <label class="check"><input type="checkbox" data-kind="cookies"> Cookies</label>
+          <span class="spacer"></span>
+          <button id="br-refresh" class="btn">Check again</button>
+        </div>
+        <div class="content">
+          <table class="grid" id="br-table">
+            <thead><tr>
+              <th class="cb"><input type="checkbox" id="br-all" title="Select all closed browsers"></th>
+              <th style="width:80px">Browser</th><th>Profile</th>
+              <th class="num" style="width:80px">Cache</th><th class="num" style="width:92px" title="Offline site data">Offline data</th>
+              <th class="num" style="width:80px">History</th><th class="num" style="width:80px">Cookies</th>
+              <th style="width:72px">Status</th>
+            </tr></thead>
+            <tbody><tr class="placeholder"><td colspan="8">Checking…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="details" id="br-details"></div>
+        <div class="actionbar">
+          <span id="br-sel" class="sel-text"></span>
+          <span class="spacer"></span>
+          <button id="br-clean" class="btn primary" disabled>Clean</button>
+        </div>
+      </section>
+
+      <!-- HIBERNATION AND PAGE FILE -->
+      <section id="view-sysfiles" class="view">
+        <div class="head"><h1>Hibernation and page file</h1><p>Two large hidden files in the root of the system drive. Their size is set by Windows settings, not by deleting them. Changes need administrator permission.</p></div>
+        <div class="toolbar">
+          <button id="sf-refresh" class="btn">Check again</button>
+        </div>
+        <div class="content pad">
+          <fieldset class="box">
+            <legend>Hibernation file (hiberfil.sys)</legend>
+            <table class="kv" id="sf-hib"></table>
+            <p class="muted">Windows saves memory to this file to hibernate, and to start faster with Fast Startup. A full file is about 40% of the RAM, a reduced one about 20%.</p>
+            <div class="choices" id="sf-hib-choices">
+              <label><input type="radio" name="hib" value="off"> <span><b>Off</b>: <span data-note="off"></span></span></label>
+              <label><input type="radio" name="hib" value="reduced"> <span><b>Reduced</b>: <span data-note="reduced"></span></span></label>
+              <label><input type="radio" name="hib" value="full"> <span><b>Full</b>: <span data-note="full"></span></span></label>
+            </div>
+            <div class="box-actions"><button id="sf-hib-apply" class="btn" disabled>Apply</button></div>
+          </fieldset>
+          <fieldset class="box">
+            <legend>Page file (pagefile.sys)</legend>
+            <table class="kv" id="sf-pf"></table>
+            <p class="muted">Windows moves memory that programs are not using to this file. Keep it: without one, programs can close with out-of-memory errors. A smaller fixed size frees space. Changes apply after a restart.</p>
+            <div class="choices">
+              <label><input type="radio" name="pf" value="auto"> Let Windows manage the size (recommended)</label>
+              <label><input type="radio" name="pf" value="custom"> <span>Fixed size on <span class="sf-drive"></span> from</span> <input type="number" id="sf-min" min="1024" step="512" style="width:90px"> MB
+                to <input type="number" id="sf-max" min="1024" step="512" style="width:90px"> MB</label>
+            </div>
+            <div class="box-actions"><button id="sf-pf-apply" class="btn" disabled>Apply</button></div>
+          </fieldset>
+        </div>
+        <div id="sf-progress" class="progress hidden"><span id="sf-text"></span></div>
+      </section>
+
+      <!-- INSTALLED PROGRAMS -->
+      <section id="view-apps" class="view">
+        <div class="head"><h1>Installed programs</h1><p>Desktop programs and Store apps with their size on disk and when they were last started. Uninstall runs the program's own uninstaller.</p></div>
+        <div class="toolbar">
+          <label>Filter</label>
+          <input id="apps-filter" type="text" spellcheck="false" placeholder="Name or publisher" style="width:220px">
+          <label>Show</label>
+          <select id="apps-kind">
+            <option value="all">All programs</option>
+            <option value="program">Desktop programs</option>
+            <option value="store">Store apps</option>
+          </select>
+          <label class="check"><input type="checkbox" id="apps-hide-shared"> Hide runtimes and drivers</label>
+          <span class="spacer"></span>
+          <button id="apps-refresh" class="btn">Refresh</button>
+        </div>
+        <div id="apps-progress" class="progress hidden">
+          <span id="apps-text"></span>
+          <button id="apps-stop" class="btn small hidden">Stop waiting</button>
+        </div>
+        <div class="subbar"><span id="apps-sum"></span></div>
+        <div class="content">
+          <table class="grid sortable" id="apps-table">
+            <thead><tr>
+              <th data-key="name">Name</th><th data-key="publisher" style="width:20%">Publisher</th>
+              <th data-key="size" class="num" style="width:96px">Size</th>
+              <th data-key="installed" class="num" style="width:104px">Installed</th>
+              <th data-key="used" class="num" style="width:104px">Last used</th>
+              <th data-key="type" style="width:140px">Type</th>
+            </tr></thead>
+            <tbody><tr class="placeholder"><td colspan="6">Reading installed programs…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="details" id="apps-details">Select a program to see where it is installed and how it is removed.</div>
+        <div class="actionbar">
+          <span id="apps-sel" class="sel-text">No program selected</span>
+          <span class="spacer"></span>
+          <button id="apps-open" class="btn" disabled>Open folder</button>
+          <button id="apps-uninstall" class="btn primary" disabled>Uninstall</button>
+        </div>
+      </section>
+
+      <!-- DUPLICATES -->
+      <section id="view-dupes" class="view">
+        <div class="head"><h1>Duplicate files</h1><p>Files with identical content. Skips AppData, Program Files, node_modules, .git, virtual environments and game libraries.</p></div>
+        <div class="toolbar">
+          <label>Folder</label>
+          <input id="dupe-path" type="text" list="places" spellcheck="false" class="path">
+          <label>Minimum size</label>
+          <select id="dupe-min">
+            <option value="102400">100 KB</option>
+            <option value="1048576" selected>1 MB</option>
+            <option value="10485760">10 MB</option>
+            <option value="104857600">100 MB</option>
+          </select>
+          <button id="dupe-btn" class="btn primary">Search</button>
+          <button id="dupe-cancel" class="btn" disabled>Stop</button>
+        </div>
+        <div id="dupe-progress" class="progress hidden">
+          <div class="pbar"><i id="dp-bar"></i></div><span id="dp-text"></span>
+        </div>
+        <div class="subbar">
+          <span id="dupe-sum"></span>
+          <span class="spacer"></span>
+          <button id="dupe-auto" class="btn small" disabled>Select extra copies</button>
+          <button id="dupe-clear" class="btn small" disabled>Clear selection</button>
+        </div>
+        <div class="content">
+          <table class="grid" id="dupe-table">
+            <thead><tr><th class="cb"></th><th>Location</th><th class="num" style="width:96px">Size</th><th class="num" style="width:104px">Modified</th><th style="width:200px">Note</th></tr></thead>
+            <tbody><tr class="placeholder"><td colspan="5">Choose a folder and press Search.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="actionbar">
+          <span id="dupe-sel" class="sel-text"></span>
+          <span class="spacer"></span>
+          <button id="dupe-remove" class="btn primary" disabled>Move to Recycle Bin</button>
+        </div>
+      </section>
+
+      <!-- OLD LARGE FILES -->
+      <section id="view-stale" class="view">
+        <div class="head"><h1>Old large files</h1><p>Large files not opened or changed for a long time. Last used is the later of the modified and accessed dates.</p></div>
+        <div class="toolbar">
+          <label>Folder</label>
+          <input id="stale-path" type="text" list="places" spellcheck="false" class="path">
+          <label>Larger than</label>
+          <select id="stale-size">
+            <option value="52428800">50 MB</option>
+            <option value="104857600" selected>100 MB</option>
+            <option value="524288000">500 MB</option>
+            <option value="1073741824">1 GB</option>
+          </select>
+          <label>Unused for</label>
+          <select id="stale-age">
+            <option value="90">3 months</option>
+            <option value="180" selected>6 months</option>
+            <option value="365">1 year</option>
+            <option value="730">2 years</option>
+          </select>
+          <button id="stale-btn" class="btn primary">Search</button>
+          <button id="stale-cancel" class="btn" disabled>Stop</button>
+        </div>
+        <div id="stale-progress" class="progress hidden"><span id="st-text"></span></div>
+        <div class="subbar">
+          <span id="stale-sum"></span>
+          <span class="spacer"></span>
+          <label>Type</label>
+          <select id="stale-filter"><option value="All">All</option></select>
+        </div>
+        <div class="content">
+          <table class="grid sortable" id="stale-table">
+            <thead><tr>
+              <th class="cb"></th><th data-key="name" style="width:26%">Name</th><th data-key="folder">Folder</th><th data-key="group" style="width:150px">Type</th>
+              <th data-key="size" class="num" style="width:96px">Size</th><th data-key="used" class="num" style="width:104px">Last used</th><th data-key="level" style="width:90px">Rating</th>
+            </tr></thead>
+            <tbody><tr class="placeholder"><td colspan="7">Choose a folder and press Search.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="details" id="stale-details">Select a file to see the recommendation.</div>
+        <div class="actionbar">
+          <span id="stale-sel" class="sel-text"></span>
+          <span class="spacer"></span>
+          <button id="stale-remove" class="btn primary" disabled>Move to Recycle Bin</button>
+        </div>
+      </section>
+
+      <!-- PROGRAM LEFTOVERS -->
+      <section id="view-leftovers" class="view">
+        <div class="head"><h1>Program leftovers</h1><p>Folders that uninstalled programs left in AppData, ProgramData and Program Files. A folder is listed only if no installed or running program, service, task, shortcut or PATH entry uses it, it holds no programs, and nothing in it changed for 60 days.</p></div>
+        <div class="toolbar">
+          <button id="lo-btn" class="btn primary">Search</button>
+          <button id="lo-cancel" class="btn" disabled>Stop</button>
+          <span class="spacer"></span>
+          <span id="lo-admin" class="note hidden">Folders in ProgramData and Program Files need administrator rights.
+            <button class="btn small" data-cmd="admin">Restart as administrator</button></span>
+        </div>
+        <div id="lo-progress" class="progress hidden"><span></span></div>
+        <div class="subbar"><span id="lo-sum"></span></div>
+        <div class="content">
+          <table class="grid sortable" id="lo-table">
+            <thead><tr>
+              <th class="cb"></th><th data-key="name" style="width:30%">Folder</th><th data-key="base">Location</th>
+              <th data-key="size" class="num" style="width:96px">Size</th><th data-key="files" class="num" style="width:80px">Files</th>
+              <th data-key="modified" class="num" style="width:110px">Last changed</th><th data-key="level" style="width:90px">Rating</th>
+            </tr></thead>
+            <tbody><tr class="placeholder"><td colspan="7">Press Search to look for leftovers.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="details" id="lo-details">Select a folder to see what it holds.</div>
+        <div class="actionbar">
+          <span id="lo-sel" class="sel-text"></span>
+          <span class="spacer"></span>
+          <button id="lo-remove" class="btn primary" disabled>Move to Recycle Bin</button>
+        </div>
+      </section>
+
+      <!-- PROJECT BUILD FOLDERS -->
+      <section id="view-projects" class="view">
+        <div class="head"><h1>Project build folders</h1><p>Dependency and build folders in code projects, such as node_modules, virtual environments, target and build. A folder is listed only if its project file is next to it.</p></div>
+        <div class="toolbar">
+          <label>Folder</label>
+          <input id="proj-path" type="text" list="places" spellcheck="false" class="path">
+          <label>Show</label>
+          <select id="proj-age">
+            <option value="0" selected>All projects</option>
+            <option value="30">Inactive 30 days or more</option>
+            <option value="90">Inactive 90 days or more</option>
+            <option value="180">Inactive 6 months or more</option>
+          </select>
+          <button id="proj-btn" class="btn primary">Search</button>
+          <button id="proj-cancel" class="btn" disabled>Stop</button>
+        </div>
+        <div id="proj-progress" class="progress hidden"><span id="pp-text"></span></div>
+        <div class="subbar">
+          <span id="proj-sum"></span>
+          <span class="spacer"></span>
+          <button id="proj-auto" class="btn small" disabled>Select items rated Safe</button>
+          <button id="proj-clear" class="btn small" disabled>Clear selection</button>
+        </div>
+        <div class="content">
+          <table class="grid" id="proj-table">
+            <thead><tr><th class="cb"></th><th style="width:24%">Folder</th><th style="width:170px">Type</th><th class="num" style="width:90px">Files</th><th class="num" style="width:96px">Size</th><th style="width:80px">Rating</th><th>Rebuild with</th></tr></thead>
+            <tbody><tr class="placeholder"><td colspan="7">Choose the folder where you keep your code and press Search.</td></tr></tbody>
+          </table>
+        </div>
+        <div class="actionbar">
+          <span id="proj-sel" class="sel-text"></span>
+          <span class="spacer"></span>
+          <button id="proj-delete" class="btn primary danger" disabled>Delete</button>
+        </div>
+      </section>
+
+      <!-- WSL AND DOCKER DISKS -->
+      <section id="view-vdisks" class="view">
+        <div class="head"><h1>WSL and Docker disks</h1><p>WSL and Docker Desktop store Linux data in virtual disk files (.vhdx). The files grow but do not shrink when data is deleted. Compacting returns the unused space to Windows; the data inside is kept.</p></div>
+        <div class="toolbar">
+          <button id="vd-refresh" class="btn">Check again</button>
+        </div>
+        <div class="content pad">
+          <fieldset class="box">
+            <legend>Requirements</legend>
+            <table class="kv" id="vd-checks"></table>
+          </fieldset>
+          <table class="grid" id="vd-table">
+            <thead><tr><th class="cb"></th><th style="width:190px">Disk</th><th style="width:100px">Type</th><th class="num" style="width:110px">Size on disk</th><th class="num" style="width:104px">Last written</th><th>Location</th><th style="width:170px">Result</th></tr></thead>
+            <tbody><tr class="placeholder"><td colspan="7">Checking…</td></tr></tbody>
+          </table>
+          <fieldset class="box">
+            <legend>Optional: reduce the data inside first</legend>
+            <p class="muted">Compacting only returns space that Linux has already freed. These commands free more. Run them in a terminal.</p>
+            <div id="vd-cmds"></div>
+          </fieldset>
+        </div>
+        <div id="vd-progress" class="progress hidden"><span id="vd-text"></span></div>
+        <div class="actionbar">
+          <span id="vd-sel" class="sel-text"></span>
+          <span class="spacer"></span>
+          <button id="vd-compact" class="btn primary" disabled>Compact</button>
+        </div>
+      </section>
+
+      <!-- ACTIVITY LOG -->
+      <section id="view-log" class="view">
+        <div class="head"><h1>Activity log</h1><p>Every change Clearspace made. Files moved to the Recycle Bin can be restored from there.</p></div>
+        <div class="content">
+          <table class="grid" id="log-table">
+            <thead><tr><th class="num" style="width:150px">Time</th><th style="width:120px">Action</th><th>Item</th><th class="num" style="width:96px">Freed</th><th style="width:180px">Notes</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="statusbar">
+    <span id="sb-msg" class="grow">Ready</span>
+    <span id="sb-drive"></span>
+    <span id="sb-bin"></span>
+    <span id="sb-admin"></span>
+  </footer>
+</div>
+
+<datalist id="places"></datalist>
+
+<div id="modal" class="modal hidden">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="dialog-title" id="modal-title"></div>
+    <div class="dialog-body" id="modal-body"></div>
+    <div class="dialog-buttons">
+      <button id="modal-ok" class="btn primary">OK</button>
+      <button id="modal-cancel" class="btn">Cancel</button>
+    </div>
+  </div>
+</div>
+<div id="ctx" class="ctxmenu hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

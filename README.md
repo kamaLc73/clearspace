@@ -1,0 +1,88 @@
+# Clearspace
+
+Local disk analyzer and safe cleaner for Windows. Python standard library only, no installs.
+
+## Run
+- **Clearspace shortcut** on the Desktop: double-click it. The program is installed in `%LOCALAPPDATA%\Programs\Clearspace\Clearspace.exe`. The UI opens in its own window (Microsoft Edge app mode, no browser tabs or address bar). Closing the window stops Clearspace. Starting it a second time brings up the running instance.
+- From source: `python app.py --window` (own window), or `run.bat` / `python app.py` (browser tab at http://127.0.0.1:8765).
+- File > Restart as administrator enables the fast whole-drive scan and Windows' own folders.
+
+The packaged app writes its activity log to `%LOCALAPPDATA%\Clearspace\logs\actions.jsonl`; from source it uses `logs\` next to `app.py`.
+
+## Build the .exe
+```
+python -m pip install pyinstaller
+python tools\build_exe.py
+```
+This builds one file with no console window, installs it in `%LOCALAPPDATA%\Programs\Clearspace`, creates Desktop and Start menu shortcuts and lists it in Settings > Apps > Installed apps. `--install` skips the build.
+
+Uninstall from Settings > Apps, or run `Clearspace.exe --uninstall` (`--quiet` for no questions). It removes only this copy's files, shortcuts, Installed apps entry and scheduled cleaning, and deletes Clearspace's data only if you choose to. Close Clearspace before reinstalling. `tools\make_icon.py` draws the icon (no image library needed).
+
+## Interface
+Menu bar (File, View, Tools, Help), a navigation list, a toolbar for each view, tables and a status bar. Click a row to select it, use its checkbox (or Space) to mark it, double-click or Enter to open, right-click for more actions. F5 refreshes, Delete moves the selected item in Disk usage to the Recycle Bin, Backspace goes up a folder. Dark theme by default; View > Light theme switches.
+
+## Views
+- **Drives**: capacity, used and free space per drive, plus what Junk files would free.
+- **Disk usage**: scan a drive or folder. Folder table with % of folder and a treemap, Largest files, File types, and Changes: every finished scan is saved (folders of 10 MB or more, last 20 scans per location) and two scans can be compared. Changes lists the folders where at least 50 MB was added or removed, not every parent folder above them. Move to Recycle Bin from the action bar, the context menu or the Delete key.
+- **Junk files**: caches and temporary files grouped by rule. Items rated Safe are marked by default. **Schedule…** creates a Task Scheduler task (\Clearspace\Clean junk) that runs `Clearspace.exe --clean-safe` daily or weekly and cleans the Safe items that don't need administrator. Each item shows whether it is deleted or sent to the Recycle Bin; the details pane shows what it contains.
+- **Windows Update files**: the real size of the component store (WinSxS), measured by DISM, and a cleanup that removes component versions replaced by newer updates (`dism /StartComponentCleanup`, optionally `/ResetBase`, which makes installed updates permanent). Also shows the update download and Delivery Optimization caches. One administrator prompt per run; DISM output is read in English on any Windows language.
+- **Browsers**: cache, offline site data, history and cookies for each profile of Chrome, Edge, Brave, Vivaldi, Opera and Firefox. A running browser is not cleaned. Cache is deleted; history and cookies go to the Recycle Bin. Passwords, bookmarks, extensions and settings are never touched.
+- **Installed programs**: desktop programs and Store apps with size on disk, install date and last use. Size is measured from the install folder (or the installer's estimate when there is none); folders shared by several programs are not counted twice. Last used comes from Windows' record of programs started from Start, the taskbar or shortcuts, plus Prefetch when running as administrator; "No record" means Windows has no record. Uninstall runs the program's own uninstaller (MSI packages through msiexec /x) and waits until it is gone. Then it lists what the program left behind: its install folder, folders named after it in AppData, ProgramData and the Start menu, and its registry keys under Software. You pick which to remove; folders go to the Recycle Bin and registry keys are saved to a .reg file first (double-click it to restore).
+- **Program leftovers**: folders in AppData, ProgramData and Program Files left by programs uninstalled earlier. A folder is listed only if no installed or running program, service, task, Run entry, shortcut or PATH entry uses it, it holds no programs (.exe, .dll, .sys), nothing in it changed for 60 days, and it is at least 1 MB. Folders with saved games are marked Personal. Folders go to the Recycle Bin.
+- **Duplicate files**: files with identical content (same size, then the first and last 64 KB, then a full BLAKE2b hash). Hard links don't count as copies. At least one copy per group is always kept; the others go to the Recycle Bin. Fingerprints are remembered between searches (`dupes_cache.db`), so files that haven't changed since (same path, size and modified time) aren't read again; entries unseen for 90 days are dropped.
+- **Old large files**: files over 50 MB to 1 GB not opened or changed for 3 months to 2 years. "Last used" is the later of the modified and accessed dates. Each file has a rating and a recommendation; game files can't be removed here. Removed files go to the Recycle Bin.
+- **Project build folders**: `node_modules`, virtual environments, `.next`, `target`, `build`, `bin`/`obj`, `__pycache__` and caches, listed only when the project file is next to them, with the command to rebuild each one. Deleted permanently (too large for the Recycle Bin).
+- **Hibernation and page file**: size and settings of hiberfil.sys and pagefile.sys. Hibernation can be turned off or set to a reduced file (Fast Startup only); the page file can be Windows-managed or a fixed size on the system drive (applies after a restart). One administrator prompt per change.
+- **WSL and Docker disks**: compacts WSL and Docker Desktop virtual disks (.vhdx), which grow but never shrink by themselves. WSL is shut down, then each disk is compacted with diskpart (attach read-only, compact, detach) after one administrator prompt. The data inside is kept. Docker disks moved to another folder in Docker Desktop's settings (disk image location) are found too.
+- **Startup programs**: what starts with Windows or when you sign in (Run keys, Startup folders, Store app startup tasks, scheduled tasks with a sign-in or boot trigger, and automatic services; Microsoft's own tasks and services are not listed), with publisher, memory used now and, as administrator, the startup delay Windows measured. Turn items off or on the way Task Manager does: the entry is kept and Windows is told to skip it. Entries for all users need one administrator prompt. A scheduled task is disabled; a service is never disabled but set to Manual (it starts when a program asks for it), and turning it on restores its earlier start type.
+- **Activity log**: every change Clearspace made.
+
+## Files
+| File | Role |
+|---|---|
+| `app.py` | Local server, bound to 127.0.0.1 only. The API needs a per-run token. |
+| `scanner.py` | Scan engine: tree sizes, largest files, file types. Uses the fast file-table scan for whole drives, otherwise a multi-threaded folder walk. |
+| `mft.py` | Raw NTFS Master File Table reader (admin) |
+| `cleaner.py` | Rules engine, protected paths, deletion, action log |
+| `dupes.py` | Duplicate finder, fingerprint cache, keep-one safety check |
+| `projects.py` | Project junk finder, delete validation, long-path deletion |
+| `stale.py` | Large stale file finder, advice per type, removal checks |
+| `browsers.py` | Browser profiles, their data per kind, running-browser check, cleaning |
+| `sysfiles.py` | Hibernation and page file status and changes |
+| `schedule.py` | Scheduled cleaning task and the `--clean-safe` run |
+| `history.py` | Saves finished scans and compares two of them |
+| `winupdate.py` | Component store analysis and cleanup through DISM, update caches |
+| `startup.py` | Startup entries, their on/off state, running processes, boot diagnostics |
+| `apps.py` | Installed programs (Uninstall registry keys, Store packages), sizes, last use, uninstall |
+| `leftovers.py` | Leftovers after an uninstall and of programs removed earlier, in-use checks, registry backup and removal |
+| `vdisks.py` | Finds WSL/Docker disks (WSL registry, Docker Desktop folders and its custom disk location), runs compaction |
+| `rules.json` | Cleanup rules. Add your own here. |
+| `winapi.py` | Recycle Bin, drives, admin check, Explorer, UAC (including a prompt we can wait on), file-in-use and size-on-disk helpers (ctypes) |
+| `web/` | UI (plain HTML/CSS/JS): dark theme by default, light theme in the View menu |
+| `selfinstall.py` | Installed apps entry, shortcuts, self-uninstall |
+| `tools/` | `build_exe.py` (PyInstaller build), `make_icon.py` (app icon) |
+
+## Safety
+- Windows, Program Files, drive roots, system files and main user folders can't be removed from Explore.
+- Rules never empty a drive root or a main user folder.
+- Duplicates: AppData, Program Files, node_modules, .venv, .git, game libraries and other app folders are skipped. The server refuses to remove the last copy, or any file that changed since the search.
+- Stale files: the server refuses game files, files that changed since the search, and files not in the last search.
+- WSL & Docker: only disks registered with WSL or in Docker Desktop's folders can be compacted (no other .vhdx). It refuses while Docker Desktop is running and skips disks still in use.
+- Installed programs: Windows parts (Edge, WebView2) can't be uninstalled here.
+- Leftovers: a folder or registry key is offered only when its name matches the program exactly, it is not a Windows, system or shared folder, and no other installed program (by folder, name or publisher) or anything in use (running programs, services, tasks, shortcuts, PATH) points inside it. Junctions are never followed or moved. Each item is checked again just before removal. Registry backups are in `%LOCALAPPDATA%\Clearspace\backups\registry`.
+- Browsers: a browser whose lock file is held (it is running) is refused. The page file can't be turned off or set below 1024 MB, or above the free space.
+- Files in use are skipped. Temp files must be at least 24 h old, Windows Update files at least 72 h old.
+
+## Roadmap
+1. ~~Fast scan~~ (done: `mft.py` reads the NTFS Master File Table directly when you scan a whole NTFS drive as administrator, and counts hard links once). It parses in 8 worker processes, uses `$MFT:$BITMAP` to skip unused records, and adds up ordinary files inside the workers. A full scan of C: (2.2 M files, 10 GB file table) takes about 20 s, down from 62 s at first.
+2. ~~Duplicate finder~~ (done), with a fingerprint cache. Not yet: similar-image matching.
+3. ~~Project junk finder~~ (done).
+4. ~~Large stale files~~ (done, ported from t.ipynb). Skips app installs, SDKs, conda environments and program files (DLLs etc.).
+5. ~~WSL and Docker disk compaction~~ (done), including Docker's custom disk location.
+6. ~~Package as an .exe~~ (done: one-file PyInstaller build, opens in an Edge app window).
+7. ~~Large app uninstaller~~ (done), with leftover folders and registry keys, and a Program leftovers view.
+8. ~~Hibernation and page file, browser cleanup, scheduled cleaning~~ (done).
+9. ~~Startup programs~~ (done), including scheduled tasks and services.
+10. ~~Windows Update cleanup~~ (done).
+11. ~~Scan history~~ (done).
+12. Next: similar photos.
