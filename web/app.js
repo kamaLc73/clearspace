@@ -1117,7 +1117,7 @@ function renderWinupdate() {
     ["Last cleanup", esc((a.last_cleanup || "Never").slice(0, 16))],
     ["Last automatic cleanup", esc(auto)],
   ]) + `<tr><td colspan="2" class="muted">Measured ${date(a.at)} ${new Date(a.at * 1000).toTimeString().slice(0, 5)}</td></tr>`
-    : `<tr><td>Not measured yet. Analyze takes 1 to 3 minutes.</td></tr><tr><td class="muted">Last automatic cleanup: ${esc(auto)}</td></tr>`;
+    : `<tr><td>Not measured yet. Analyze can take 5 to 15 minutes.</td></tr><tr><td class="muted">Last automatic cleanup: ${esc(auto)}</td></tr>`;
   $("#wu-advice").textContent = !a ? "" : a.reclaimable || a.recommended
     ? `DISM recommends a cleanup: ${plural(a.reclaimable, "old update package")} can be removed.`
     : "DISM does not recommend a cleanup now. Old versions are kept for a while after each update so it can be uninstalled.";
@@ -1129,7 +1129,8 @@ function renderWinupdate() {
   $("#wu-clean").disabled = running;
   $("#wu-progress").classList.toggle("hidden", !running);
   if (running) $("#wu-text").textContent = `${job.stage}${job.percent ? `: ${job.percent.toFixed(0)}%` : ""}` +
-    (job.action === "clean" ? ". Keep the PC on; this can take 10 to 30 minutes." : "");
+    (job.percent >= 95 ? ". The last step often takes several minutes." : "") +
+    (job.action === "clean" ? " Keep the PC on; cleanup can take 10 to 30 minutes." : "");
 }
 async function pollWinupdate() {
   wu.polling = true;

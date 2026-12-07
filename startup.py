@@ -151,7 +151,7 @@ def boot_report():
     """Windows' boot diagnostics (administrator only): last boot time and programs that slowed it."""
     if not winapi.is_admin():
         return None
-    q = "*[System[(EventID=100 or EventID=101)]]"
+    q = "*[System[(EventID=100 or EventID=101 or EventID=103)]]"  # boot, slow program, slow service
     try:
         r = subprocess.run(["wevtutil", "qe", "Microsoft-Windows-Diagnostics-Performance/Operational",
                             f"/q:{q}", "/c:300", "/rd:true", "/f:xml"], capture_output=True, timeout=30,
@@ -175,11 +175,27 @@ def parse_boot_events(xml_text):
         data = {d.get("Name"): (d.text or "") for d in ev.findall("e:EventData/e:Data", ns)}
         if eid == "100" and not report["boot_ms"]:
             report["boot_ms"], report["boot_at"] = int(data.get("BootTime") or 0), when
-        elif eid == "101":
-            name = (data.get("Name") or "").lower()
-            if name and name not in report["slow"]:  # newest first
-                report["slow"][name] = {"ms": int(data.get("DegradationTime") or 0), "date": when}
+        elif eid in ("101", "103"):
+            name = (data.get("Name") or data.get("FileName") or "").lower()
+            if name:  # newest first; one file name can belong to several programs (updater.exe)
+                report["slow"].setdefault(name, []).append({"ms": int(data.get("DegradationTime") or 0), "date": when,
+                                                            "friendly": (data.get("FriendlyName") or "").strip()})
     return report
+
+
+def match_slow(slow, exe, description):
+    """The newest slow-startup record for this program, or None.
+
+    Windows records only the file name and the file's description ("friendly name"). A record counts
+    when both match, so another program's updater.exe is not blamed on this one."""
+    events = (slow or {}).get(os.path.basename(exe or "").lower()) or []
+    desc = (description or "").strip().lower()
+    known = {e["friendly"].lower() for e in events if e["friendly"]}
+    for e in events:
+        f = e["friendly"].lower()
+        if (desc and f == desc) or not known:
+            return {"ms": e["ms"], "date": e["date"]}
+    return None
 
 
 def list_items():
@@ -284,8 +300,7 @@ def list_items():
         it["running"] = {"count": sum(u["count"] for u in runs), "mem": sum(u["mem"] for u in runs),
                          "cpu": sum(u["cpu"] for u in runs), "read": sum(u["read"] for u in runs),
                          "started": min((u["started"] for u in runs), default=0)} if runs else None
-        exe_name = os.path.basename(it["exe"]).lower()
-        it["slowed"] = slow.get(exe_name)
+        it["slowed"] = None if it["kind"] == "store" else match_slow(slow, it["exe"], info.get("description"))
     # Microsoft's own services and tasks are part of Windows or its apps: not listed (like Autoruns).
     items = [it for it in items if not (it["kind"] in ("service", "task") and (
         it["publisher"].lower().startswith("microsoft") or it["publisher"].startswith("Windows (R)")))]

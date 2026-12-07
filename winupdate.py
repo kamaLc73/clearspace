@@ -168,6 +168,7 @@ class Servicing:
         except Exception as e:  # never leave the job stuck in "running"
             self.result = {"ok": False, "message": f"Unexpected error: {e}"}
         finally:
+            self.stage = ""  # the outcome is in result
             self.state = "done"
 
     def _work(self, action, reset_base):
