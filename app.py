@@ -348,7 +348,7 @@ def open_window(url):
         return None
     # A separate profile keeps the window apart from the user's own Edge windows and settings.
     profile = os.path.join(cleaner.APP_DATA, "window-admin" if winapi.is_admin() else "window")
-    return subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--window-size=1280,820",
+    return subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--start-maximized",
                              "--no-first-run", "--no-default-browser-check", "--disable-sync",
                              "--disable-features=Translate,msEdgeSidebarV2"])
 
