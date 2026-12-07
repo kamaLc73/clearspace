@@ -2,6 +2,8 @@
 
 Local disk analyzer and safe cleaner for Windows. Python standard library only, no installs.
 
+New to cleaning a PC? Read the [beginner guide](GUIDE.md): what each section does and what is safe to remove.
+
 ## Run
 - **Clearspace shortcut** on the Desktop: double-click it. The program is installed in `%LOCALAPPDATA%\Programs\Clearspace\Clearspace.exe`. The UI opens in its own window (Microsoft Edge app mode, no browser tabs or address bar). Closing the window stops Clearspace. Starting it a second time brings up the running instance.
 - From source: `python app.py --window` (own window), or `run.bat` / `python app.py` (browser tab at http://127.0.0.1:8765).
