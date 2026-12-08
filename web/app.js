@@ -1177,7 +1177,7 @@ $("#wu-clean").onclick = () => startWinupdate("clean");
 $("#wu-junk").onclick = () => go("junk");
 
 // ================================================================== installed programs
-const progs = { items: [], sort: { key: "size", desc: true }, polling: false, sel: null, shownResult: null };
+const progs = { items: [], sort: { key: "size", desc: true }, polling: false, sel: null };
 const typeOf = a => a.kind === "store" ? "Store app" : a.shared_component ? "Runtime or driver" : "Program";
 async function refreshApps() {
   try { await api("apps/refresh", {}); } catch (e) { return fail("Cannot refresh", e); }
@@ -1201,7 +1201,11 @@ async function pollApps() {
     renderApps();
   }
   updateAppButtons(un.state === "running");
-  if (un.state === "done" && un.result && progs.shownResult !== un.result) { progs.shownResult = un.result; await showUninstallResult(un.result); }
+  if (un.state === "done" && un.result && !un.seen) {
+    // each poll returns a new copy of the result, so the server keeps track of whether it was shown
+    try { await api("apps/uninstall/seen", {}); } catch { /* shown once anyway */ }
+    await showUninstallResult(un.result);
+  }
   if (busy) return setTimeout(pollApps, inv.state === "running" ? 700 : 1000);
   progs.polling = false;
   if (!busy && current === "apps") status(`${plural(progs.items.length, "program")} installed`);

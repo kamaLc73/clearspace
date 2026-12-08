@@ -450,11 +450,12 @@ class Uninstaller:
     def __init__(self, inventory):
         self.inv = inventory
         self.state, self.stage, self.result, self.app = "idle", "", None, None
+        self.seen = False  # the UI has shown the result: it must not pop up again on the next poll
         self._stop = False
         self.lock = threading.Lock()
 
     def status(self):
-        return {"state": self.state, "stage": self.stage, "result": self.result,
+        return {"state": self.state, "stage": self.stage, "result": self.result, "seen": self.seen,
                 "app": self.app and {"key": self.app["key"], "name": self.app["name"]}}
 
     def start(self, key):
@@ -466,9 +467,12 @@ class Uninstaller:
                 raise ValueError("Not in the current list. Refresh and try again.")
             if a["blocked"]:
                 raise ValueError(a["blocked"])
-            self.state, self.app, self.result, self._stop = "running", a, None, False
+            self.state, self.app, self.result, self._stop, self.seen = "running", a, None, False, False
             self.stage = "Starting the uninstaller"
         threading.Thread(target=self._run, args=(a,), daemon=True).start()
+
+    def mark_seen(self):
+        self.seen = True
 
     def stop_waiting(self):
         self._stop = True

@@ -274,6 +274,9 @@ class Handler(BaseHTTPRequestHandler):
             if route == "apps/uninstall":
                 uninstaller.start(body["key"])
                 return self._json({"ok": True})
+            if route == "apps/uninstall/seen":
+                uninstaller.mark_seen()
+                return self._json({"ok": True})
             if route == "apps/uninstall/stop":
                 uninstaller.stop_waiting()
                 return self._json({"ok": True})
