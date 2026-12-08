@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<svg class="sprite" aria-hidden="true"><symbol id="i-drives" viewBox="0 0 24 24"><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M5.5 13 8 5h8l2.5 8"/><path d="M7 16.5h.01M10 16.5h.01"/></symbol><symbol id="i-usage" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></symbol><symbol id="i-junk" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/></symbol><symbol id="i-browsers" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.5 5.5 3.5 9s-1.1 6.5-3.5 9c-2.4-2.5-3.5-5.5-3.5-9s1.1-6.5 3.5-9z"/></symbol><symbol id="i-winupdate" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14.3 4.9M4 12a8 8 0 0 1 14.3-4.9"/><path d="M18.5 3v4h-4M5.5 21v-4h4"/></symbol><symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></symbol><symbol id="i-leftovers" viewBox="0 0 24 24"><path d="M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M10 11.5l4 4M14 11.5l-4 4"/></symbol><symbol id="i-dupes" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></symbol><symbol id="i-stale" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-projects" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></symbol><symbol id="i-sysfiles" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></symbol><symbol id="i-vdisks" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5M3 16.5l9 5 9-5"/></symbol><symbol id="i-startup" viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></symbol><symbol id="i-log" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></symbol></svg>
 <div id="busybar"><i></i></div>
 <div id="app">
 
@@ -47,23 +48,23 @@
   <div class="body">
     <nav class="nav">
       <div class="nav-h">Analyze</div>
-      <button data-view="drives" class="active">Drives</button>
-      <button data-view="usage">Disk usage</button>
+      <button data-view="drives" class="active"><svg><use href="#i-drives"/></svg><span>Drives</span></button>
+      <button data-view="usage"><svg><use href="#i-usage"/></svg><span>Disk usage</span></button>
       <div class="nav-h">Clean</div>
-      <button data-view="junk">Junk files</button>
-      <button data-view="browsers">Browsers</button>
-      <button data-view="winupdate">Windows Update files</button>
-      <button data-view="apps">Installed programs</button>
-      <button data-view="leftovers">Program leftovers</button>
-      <button data-view="dupes">Duplicate files</button>
-      <button data-view="stale">Old large files</button>
-      <button data-view="projects">Project build folders</button>
-      <button data-view="sysfiles">Hibernation and page file</button>
-      <button data-view="vdisks">WSL and Docker disks</button>
+      <button data-view="junk"><svg><use href="#i-junk"/></svg><span>Junk files</span></button>
+      <button data-view="browsers"><svg><use href="#i-browsers"/></svg><span>Browsers</span></button>
+      <button data-view="winupdate"><svg><use href="#i-winupdate"/></svg><span>Windows Update files</span></button>
+      <button data-view="apps"><svg><use href="#i-apps"/></svg><span>Installed programs</span></button>
+      <button data-view="leftovers"><svg><use href="#i-leftovers"/></svg><span>Program leftovers</span></button>
+      <button data-view="dupes"><svg><use href="#i-dupes"/></svg><span>Duplicate files</span></button>
+      <button data-view="stale"><svg><use href="#i-stale"/></svg><span>Old large files</span></button>
+      <button data-view="projects"><svg><use href="#i-projects"/></svg><span>Project build folders</span></button>
+      <button data-view="sysfiles"><svg><use href="#i-sysfiles"/></svg><span>Hibernation and page file</span></button>
+      <button data-view="vdisks"><svg><use href="#i-vdisks"/></svg><span>WSL and Docker disks</span></button>
       <div class="nav-h">Speed up</div>
-      <button data-view="startup">Startup programs</button>
+      <button data-view="startup"><svg><use href="#i-startup"/></svg><span>Startup programs</span></button>
       <div class="nav-h">Records</div>
-      <button data-view="log">Activity log</button>
+      <button data-view="log"><svg><use href="#i-log"/></svg><span>Activity log</span></button>
     </nav>
 
     <main>

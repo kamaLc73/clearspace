@@ -1,4 +1,4 @@
-/* Clearspace: a plain Windows utility look. No animations, no decorative effects. */
+/* Clearspace: a plain Windows utility look. No decorative effects; motion only while an action runs. */
 
 :root, [data-theme="dark"] {
   --window: #202020;
@@ -13,6 +13,7 @@
   --accent-text: #ffffff;
   --row-hover: #2f2f2f;
   --row-sel: #24405e;
+  --nav-sel: rgba(61, 142, 224, .16);
   --ok: #6cb36f;
   --warn: #d6a536;
   --bad: #e0605a;
@@ -34,6 +35,7 @@
   --accent: #0f6cbd;
   --row-hover: #f0f5fb;
   --row-sel: #cce0f5;
+  --nav-sel: rgba(15, 108, 189, .10);
   --ok: #2e7d32;
   --warn: #9a6700;
   --bad: #c42b1c;
@@ -59,7 +61,7 @@ code, .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px
 
 /* ---------- window frame */
 #app { display: grid; grid-template-rows: 28px minmax(0, 1fr) 24px; height: 100vh; }
-.body { display: grid; grid-template-columns: 196px minmax(0, 1fr); min-height: 0; }
+.body { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 0; }
 main { position: relative; min-width: 0; min-height: 0; background: var(--pane); border-left: 1px solid var(--border); }
 
 /* ---------- menu bar */
@@ -83,14 +85,30 @@ main { position: relative; min-width: 0; min-height: 0; background: var(--pane);
 .ctxmenu { position: fixed; z-index: 60; min-width: 200px; padding: 4px 0; background: var(--pane); border: 1px solid var(--border-strong); box-shadow: 0 4px 12px rgba(0,0,0,.3); }
 
 /* ---------- navigation */
-.nav { display: flex; flex-direction: column; padding: 6px 0; background: var(--window); overflow-y: auto; }
-.nav-h { padding: 12px 14px 4px; color: var(--muted); font-size: 12px; }
-.nav button {
-  display: flex; align-items: center; margin: 0 6px; padding: 5px 10px; text-align: left;
-  background: none; border: 0; border-radius: 3px;
+.sprite { display: none; }
+.nav { display: flex; flex-direction: column; gap: 1px; padding: 6px 0 12px; background: var(--window); overflow-y: auto; }
+.nav-h {
+  padding: 14px 18px 5px; color: var(--muted); font-size: 11px; font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase;
 }
-.nav button:hover { background: var(--pane-2); }
-.nav button.active { background: var(--row-sel); }
+.nav-h:first-child { padding-top: 8px; }
+.nav button {
+  position: relative; display: flex; align-items: center; gap: 10px; height: 30px; margin: 0 8px; padding: 0 10px;
+  text-align: left; white-space: nowrap; background: none; border: 0; border-radius: 4px;
+}
+.nav button span { overflow: hidden; text-overflow: ellipsis; }
+.nav svg {
+  flex: none; width: 16px; height: 16px; color: var(--muted);
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.nav button:hover { background: var(--row-hover); }
+.nav button:hover svg { color: var(--text); }
+.nav button.active { background: var(--nav-sel); }
+.nav button.active svg { color: var(--accent); }
+.nav button.active::before {
+  content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--accent);
+}
+.nav button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
 /* ---------- views */
 .view { display: none; position: absolute; inset: 0; flex-direction: column; }
