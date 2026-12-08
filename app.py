@@ -40,7 +40,7 @@ from scanner import Scanner
 from stale import StaleFinder
 from vdisks import Compactor
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 WEB = os.path.join(cleaner.BUNDLE, "web")
 last_ping = [time.time()]
 TOKEN = secrets.token_urlsafe(24)  # blocks other websites from calling this local API

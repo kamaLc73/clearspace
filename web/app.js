@@ -1838,3 +1838,6 @@ setInterval(() => api("ping").catch(() => status("Clearspace is not running", "e
 loadSystem().catch(e => fail("Cannot reach Clearspace", e));
 loadJunk();
 loadSchedule();
+// open a view from the address, e.g. http://127.0.0.1:8765/#junk
+const startView = location.hash.slice(1);
+if (startView && $(`.nav [data-view="${CSS.escape(startView)}"]`)) go(startView);

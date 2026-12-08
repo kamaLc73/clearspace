@@ -1,29 +1,63 @@
 # Clearspace
 
-Local disk analyzer and safe cleaner for Windows. Python standard library only, no installs.
+A disk analyzer and safe cleaner for Windows. It shows what takes space and removes only what is safe to remove, with a rating and an explanation for each item. Everything runs on your PC: no account, no upload, no ads.
+
+![Junk files: caches and temporary files, each with a size and a safety rating](docs/screenshots/junk.png)
 
 New to cleaning a PC? Read the [beginner guide](GUIDE.md): what each section does and what is safe to remove.
 
-## Run
-- **Clearspace shortcut** on the Desktop: double-click it. The program is installed in `%LOCALAPPDATA%\Programs\Clearspace\Clearspace.exe`. The UI opens in its own window (Microsoft Edge app mode, no browser tabs or address bar). Closing the window stops Clearspace. Starting it a second time brings up the running instance.
-- From source: `python app.py --window` (own window), or `run.bat` / `python app.py` (browser tab at http://127.0.0.1:8765).
-- File > Restart as administrator enables the fast whole-drive scan and Windows' own folders.
+## Download
 
-The packaged app writes its activity log to `%LOCALAPPDATA%\Clearspace\logs\actions.jsonl`; from source it uses `logs\` next to `app.py`.
+Get **Clearspace.exe** from the [latest release](https://github.com/kamaLc73/clearspace/releases/latest) and double-click it. Nothing to install. It needs Windows 10 or 11 and Microsoft Edge (already part of Windows), which draws its window.
+
+Windows may say the app is from an unknown publisher: choose **More info → Run anyway**. Some parts of Windows can only be cleaned as administrator: use **File → Restart as administrator** when you need them.
+
+## What it does
+
+- Show what fills each drive: folder sizes with a treemap, largest files, file types, and what changed since the last scan
+- Clean caches and temporary files of Windows, browsers, apps and developer tools, rated Safe or Review
+- Clean up Windows Update files (WinSxS) with DISM
+- Uninstall programs, then find what they left behind; find folders left by programs removed long ago
+- Find duplicate files, old large files and project build folders (`node_modules`, virtual environments...)
+- Shrink the hibernation file and the page file, and compact WSL and Docker disks
+- Turn startup programs, tasks and services off and on again
+- Keep a log of every change. Files go to the Recycle Bin when they can, registry keys are saved to a .reg file first
+
+## Screenshots
+
+| Drives | Hibernation and page file |
+| --- | --- |
+| ![Drives with used and free space, and what cleaning would free](docs/screenshots/drives.png) | ![Hibernation file and page file sizes and settings](docs/screenshots/sysfiles.png) |
+
+## Run from source
+
+You need Python 3.12 or later. Clearspace uses the standard library only.
+
+```
+python app.py --window
+```
+
+`python app.py` (or `run.bat`) opens it in a browser tab at http://127.0.0.1:8765 instead. Closing the window stops Clearspace; starting it a second time brings up the running one. The server listens on 127.0.0.1 only and every request needs a token made for that run.
+
+Clearspace keeps its data (activity log, scan history, registry backups) in `%LOCALAPPDATA%\Clearspace`; from source it uses the folder next to `app.py`.
 
 ## Build the .exe
+
 ```
 python -m pip install pyinstaller
 python tools\build_exe.py
 ```
+
 This builds one file with no console window, installs it in `%LOCALAPPDATA%\Programs\Clearspace`, creates Desktop and Start menu shortcuts and lists it in Settings > Apps > Installed apps. `--install` skips the build.
 
 Uninstall from Settings > Apps, or run `Clearspace.exe --uninstall` (`--quiet` for no questions). It removes only this copy's files, shortcuts, Installed apps entry and scheduled cleaning, and deletes Clearspace's data only if you choose to. Close Clearspace before reinstalling. `tools\make_icon.py` draws the icon (no image library needed).
 
-## Interface
+## How it works
+
+### Interface
 Menu bar (File, View, Tools, Help), a navigation list, a toolbar for each view, tables and a status bar. Click a row to select it, use its checkbox (or Space) to mark it, double-click or Enter to open, right-click for more actions. F5 refreshes, Delete moves the selected item in Disk usage to the Recycle Bin, Backspace goes up a folder. Dark theme by default; View > Light theme switches.
 
-## Views
+### Views
 - **Drives**: capacity, used and free space per drive, plus what Junk files would free.
 - **Disk usage**: scan a drive or folder. Folder table with % of folder and a treemap, Largest files, File types, and Changes: every finished scan is saved (folders of 10 MB or more, last 20 scans per location) and two scans can be compared. Changes lists the folders where at least 50 MB was added or removed, not every parent folder above them. Move to Recycle Bin from the action bar, the context menu or the Delete key.
 - **Junk files**: caches and temporary files grouped by rule. Items rated Safe are marked by default. **Schedule…** creates a Task Scheduler task (\Clearspace\Clean junk) that runs `Clearspace.exe --clean-safe` daily or weekly and cleans the Safe items that don't need administrator. Each item shows whether it is deleted or sent to the Recycle Bin; the details pane shows what it contains.
@@ -39,7 +73,7 @@ Menu bar (File, View, Tools, Help), a navigation list, a toolbar for each view, 
 - **Startup programs**: what starts with Windows or when you sign in (Run keys, Startup folders, Store app startup tasks, scheduled tasks with a sign-in or boot trigger, and automatic services; Microsoft's own tasks and services are not listed), with publisher, memory used now and, as administrator, the startup delay Windows measured. Turn items off or on the way Task Manager does: the entry is kept and Windows is told to skip it. Entries for all users need one administrator prompt. A scheduled task is disabled; a service is never disabled but set to Manual (it starts when a program asks for it), and turning it on restores its earlier start type.
 - **Activity log**: every change Clearspace made.
 
-## Files
+### Files
 | File | Role |
 |---|---|
 | `app.py` | Local server, bound to 127.0.0.1 only. The API needs a per-run token. |
@@ -64,7 +98,7 @@ Menu bar (File, View, Tools, Help), a navigation list, a toolbar for each view, 
 | `selfinstall.py` | Installed apps entry, shortcuts, self-uninstall |
 | `tools/` | `build_exe.py` (PyInstaller build), `make_icon.py` (app icon) |
 
-## Safety
+### Safety
 - Windows, Program Files, drive roots, system files and main user folders can't be removed from Explore.
 - Rules never empty a drive root or a main user folder.
 - Duplicates: AppData, Program Files, node_modules, .venv, .git, game libraries and other app folders are skipped. The server refuses to remove the last copy, or any file that changed since the search.
@@ -75,11 +109,11 @@ Menu bar (File, View, Tools, Help), a navigation list, a toolbar for each view, 
 - Browsers: a browser whose lock file is held (it is running) is refused. The page file can't be turned off or set below 1024 MB, or above the free space.
 - Files in use are skipped. Temp files must be at least 24 h old, Windows Update files at least 72 h old.
 
-## Roadmap
+### Roadmap
 1. ~~Fast scan~~ (done: `mft.py` reads the NTFS Master File Table directly when you scan a whole NTFS drive as administrator, and counts hard links once). It parses in 8 worker processes, uses `$MFT:$BITMAP` to skip unused records, and adds up ordinary files inside the workers. A full scan of C: (2.2 M files, 10 GB file table) takes about 20 s, down from 62 s at first.
 2. ~~Duplicate finder~~ (done), with a fingerprint cache. Not yet: similar-image matching.
 3. ~~Project junk finder~~ (done).
-4. ~~Large stale files~~ (done, ported from t.ipynb). Skips app installs, SDKs, conda environments and program files (DLLs etc.).
+4. ~~Large stale files~~ (done). Skips app installs, SDKs, conda environments and program files (DLLs etc.).
 5. ~~WSL and Docker disk compaction~~ (done), including Docker's custom disk location.
 6. ~~Package as an .exe~~ (done: one-file PyInstaller build, opens in an Edge app window).
 7. ~~Large app uninstaller~~ (done), with leftover folders and registry keys, and a Program leftovers view.
@@ -88,3 +122,7 @@ Menu bar (File, View, Tools, Help), a navigation list, a toolbar for each view, 
 10. ~~Windows Update cleanup~~ (done).
 11. ~~Scan history~~ (done).
 12. Next: similar photos.
+
+## License
+
+[MIT](LICENSE)
