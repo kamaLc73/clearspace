@@ -11,11 +11,46 @@ async function api(path, body) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
-  const res = await fetch("/api/" + path, opts);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || res.statusText);
-  return data;
+  if (opts.method) busy.start();
+  try {
+    const res = await fetch("/api/" + path, opts);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    return data;
+  } finally {
+    if (opts.method) busy.end();
+  }
 }
+
+// Activity shown while an action (clean, remove, uninstall...) waits for the server: a sliding line at
+// the top, a spinner in the button that started it and the elapsed time in the status bar.
+// Quick requests (under 250 ms) show nothing, so the screen doesn't flicker.
+const busy = {
+  count: 0, timer: null, tick: null, since: 0, btn: null, clicked: null, clickedAt: 0,
+  start() { if (this.count++ === 0) this.timer = setTimeout(() => this.show(), 250); },
+  end() { if (--this.count === 0) this.hide(); },
+  show() {
+    this.since = Date.now();
+    document.body.classList.add("busy");
+    // the button that started it: clicked last (dialog buttons aside) and disabled by its handler
+    const b = this.clicked;
+    if (b && b.disabled && Date.now() - this.clickedAt < 120000) (this.btn = b).classList.add("working");
+    const draw = () => { $("#sb-time").textContent = `${Math.floor((Date.now() - this.since) / 1000)} s`; };
+    draw();
+    this.tick = setInterval(draw, 1000);
+  },
+  hide() {
+    clearTimeout(this.timer);
+    clearInterval(this.tick);
+    document.body.classList.remove("busy");
+    this.btn?.classList.remove("working");
+    this.btn = null;
+  },
+};
+document.addEventListener("click", e => {
+  const b = e.target.closest(".btn");
+  if (b && !b.closest(".modal")) { busy.clicked = b; busy.clickedAt = Date.now(); }
+}, true);
 function fmt(bytes) {
   if (!bytes) return "0 B";
   const u = ["B", "KB", "MB", "GB", "TB"];
