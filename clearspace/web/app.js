@@ -143,6 +143,7 @@ async function command(cmd) {
   if (cmd === "admin") return restartAdmin();
   if (cmd === "exit") return quit();
   if (cmd === "monitor") return toggleMonitor();
+  if (cmd === "empty-bin") return emptyRecycleBin();
   if (cmd === "monitor-auto") return toggleMonitorAuto();
   if (cmd === "about") {
     const s = sys || {};
@@ -364,6 +365,24 @@ const pcell = (pct, cls = "") => `<div class="pcell"><div class="pbar ${cls}"><i
 
 // ================================================================== drives
 let sys = null;
+async function emptyRecycleBin() {
+  let bin;
+  try { bin = (await api("system")).recycle; } catch (e) { return fail("Cannot read the Recycle Bin", e); }
+  if (!bin.count) return message("Empty Recycle Bin", "<p>The Recycle Bin is already empty.</p>");
+  const ok = await dialog({
+    title: "Empty Recycle Bin",
+    body: `<p>${plural(bin.count, "item")}, ${fmt(bin.size)}, on every drive.</p>
+      <p class="warn">They are deleted for good and can't be restored.</p>`,
+    ok: "Empty Recycle Bin", danger: true,
+  });
+  if (!ok) return;
+  try {
+    const r = await api("recycle/empty", {});
+    if (!r.ok) return message("Recycle Bin not emptied", "<p>Windows could not empty it. Some items may be in use; try again later.</p>");
+    status(`Recycle Bin emptied: ${fmt(r.freed)} freed`);
+  } catch (e) { return fail("Cannot empty the Recycle Bin", e); }
+  loadSystem();
+}
 async function loadSystem() {
   sys = await api("system");
   const tb = $("#drives-table tbody");
@@ -377,6 +396,7 @@ async function loadSystem() {
   }).join("");
   $$("[data-analyze]", tb).forEach(b => b.onclick = () => analyze(b.dataset.analyze));
   $("#sum-bin").textContent = `${fmt(sys.recycle.size)} in ${plural(sys.recycle.count, "item")}`;
+  $("#empty-bin").disabled = !sys.recycle.count;
 
   const sysDrive = sys.drives.find(d => d.root.toUpperCase().startsWith((sys.system_drive || "C:").toUpperCase())) || sys.drives[0];
   $("#sb-drive").textContent = sysDrive ? `${sysDrive.root.slice(0, 2)} ${fmt(sysDrive.free)} free of ${fmt(sysDrive.total)}` : "";
@@ -1913,7 +1933,7 @@ function renderProj() {
   $("#proj-auto").disabled = $("#proj-clear").disabled = !list.length;
   if (!list.length) { placeholder(tb, 7, proj.projects.length ? "No projects match this filter." : "No build folders found."); return updateProjSel(); }
   tb.innerHTML = list.map(p =>
-    `<tr class="grp"><td></td><td colspan="3" class="ellipsis" title="${esc(p.path)}">${esc(p.name)} <span class="muted">${esc(p.path)}</span></td>
+    `<tr class="grp"><td class="cb"><input type="checkbox" class="proj-all" data-p="${esc(p.path)}" title="Mark every folder of this project"></td><td colspan="3" class="ellipsis" title="${esc(p.path)}">${esc(p.name)} <span class="muted">${esc(p.path)}</span></td>
       <td class="num">${fmt(p.size)}</td><td colspan="2" class="muted">${p.last_active ? "Last change " + date(p.last_active) : ""}</td></tr>` +
     p.junk.map(j => `<tr data-k="${esc(j.path)}">
       <td class="cb"><input type="checkbox" ${proj.selected.has(j.path) ? "checked" : ""}></td>
@@ -1930,7 +1950,21 @@ function updateProjSel() {
   const sel = selectedJunk();
   $("#proj-sel").textContent = sel.length ? `${plural(sel.length, "folder")} marked, ${fmt(sel.reduce((s, j) => s + j.size, 0))}` : "Nothing marked";
   $("#proj-delete").disabled = !sel.length;
+  // each project's checkbox: ticked when all its folders are marked, a dash when some are
+  $$("#proj-table input.proj-all").forEach(cb => {
+    const p = proj.projects.find(x => x.path === cb.dataset.p);
+    const n = p ? p.junk.filter(j => proj.selected.has(j.path)).length : 0;
+    cb.checked = !!p && n === p.junk.length;
+    cb.indeterminate = n > 0 && n < (p?.junk.length || 0);
+  });
 }
+$("#proj-table tbody").addEventListener("change", e => {
+  if (!e.target.matches("input.proj-all")) return;
+  const p = proj.projects.find(x => x.path === e.target.dataset.p);
+  if (!p) return;
+  p.junk.forEach(j => e.target.checked ? proj.selected.add(j.path) : proj.selected.delete(j.path));
+  renderProj();
+});
 bindList("projects", $("#proj-table tbody"), {
   toggle(path, on) { on ? proj.selected.add(path) : proj.selected.delete(path); updateProjSel(); },
   open(path) { api("reveal", { path }); },
@@ -2077,7 +2111,7 @@ const ACTIONS = {
   software: "Software", driver_update: "Driver update", driver_removed: "Driver removed", driver_backup: "Driver backup",
   driver_restore: "Driver restore", device_removed: "Device removed", device_fix: "Device", repair: "Repair",
   update_removed: "Update removed", shred: "Shred", end_task: "End program", free_ram: "Free up RAM", monitor_autostart: "Monitor at startup", shortcut: "Shortcut", empty_folders: "Empty folders",
-  registry_removed: "Registry key", winsxs_cleanup: "Update cleanup", startup: "Startup", scheduled_clean: "Scheduled clean", system_setting: "Setting", uninstall: "Uninstall", clean: "Clean", recycle: "Recycle Bin", project_clean: "Delete folder", compact: "Compact disk", tool: "Start tool" };
+  registry_removed: "Registry key", winsxs_cleanup: "Update cleanup", startup: "Startup", scheduled_clean: "Scheduled clean", system_setting: "Setting", uninstall: "Uninstall", clean: "Clean", empty_recycle_bin: "Empty Recycle Bin", recycle: "Recycle Bin", project_clean: "Delete folder", compact: "Compact disk", tool: "Start tool" };
 async function loadLog() {
   let log;
   try { log = await api("log"); } catch (e) { return fail("Cannot read the activity log", e); }

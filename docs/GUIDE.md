@@ -46,7 +46,7 @@ first three parts once, then jump to the section you need.
   Clearspace asks for administrator rights each time it opens (Windows shows a Yes/No question). Choose
   *No* and it still works, as a standard user, without the parts that need administrator.
 - **View**: dark or light theme, and the *Performance monitor* (see below).
-- **Tools**: shortcuts to Windows' own tools (Disk Cleanup, Storage Sense, Installed apps, DISM).
+- **Tools**: *Empty Recycle Bin*, and shortcuts to Windows' own tools (Disk Cleanup, Storage Sense, Installed apps, DISM).
 - **Help**: *About Clearspace*.
 
 **Left side**: the sections, in five groups:
@@ -115,7 +115,8 @@ it can be restored. The **Removal** column tells you which way each item goes.
 rated Safe, junk to review, Recycle Bin).
 
 **Use it**: as the home page. Press **Analyze** on a drive to see what fills it, or **Open Junk files**
-to clean.
+to clean. **Empty Recycle Bin** (also in the Tools menu) deletes what is in the Recycle Bin for good,
+after a question.
 
 ---
 

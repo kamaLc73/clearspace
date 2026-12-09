@@ -33,6 +33,8 @@
     </div>
     <div class="menu"><button class="menu-btn">Tools</button>
       <div class="dropdown">
+        <button data-cmd="empty-bin">Empty Recycle Bin</button>
+        <hr>
         <button data-tool="disk_cleanup">Windows Disk Cleanup</button>
         <button data-tool="storage_sense">Storage Sense settings</button>
         <button data-tool="apps_settings">Installed apps</button>
@@ -98,7 +100,8 @@
               <tr><td>Junk files to review</td><td class="num" id="sum-review">Measuring</td></tr>
               <tr><td>Recycle Bin</td><td class="num" id="sum-bin"></td></tr>
             </table>
-            <div class="box-actions"><button class="btn" data-goto="junk">Open Junk files</button></div>
+            <div class="box-actions"><button class="btn" data-cmd="empty-bin" id="empty-bin" disabled>Empty Recycle Bin</button>
+              <button class="btn" data-goto="junk">Open Junk files</button></div>
           </fieldset>
         </div>
       </section>

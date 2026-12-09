@@ -360,6 +360,12 @@ class Handler(BaseHTTPRequestHandler):
                 results = cleaner.clean(body.get("ids", []))
                 remeasure_junk(set(body.get("ids", [])))
                 return self._json({"results": results})
+            if route == "recycle/empty":
+                size, count = winapi.recycle_bin_info()
+                ok = winapi.empty_recycle_bin()
+                if ok and count:
+                    cleaner.log_action("empty_recycle_bin", name="Recycle Bin", freed=size, count=count)
+                return self._json({"ok": ok, "freed": size if ok else 0, "count": count if ok else 0})
             if route == "recycle":
                 return self._json({"results": cleaner.recycle_paths(body.get("paths", []))})
             if route == "dupes":
