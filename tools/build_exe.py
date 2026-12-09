@@ -23,8 +23,8 @@ ICON = os.path.join(HERE, "clearspace.ico")
 BUILT_EXE = os.path.join(BUILD, "dist", "Clearspace.exe")
 INSTALL_DIR = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Clearspace")
 sys.path.insert(0, ROOT)
-import monitor  # noqa: E402 - needs ROOT on the path
-import selfinstall  # noqa: E402
+from clearspace.speedup import monitor  # noqa: E402 - needs ROOT on the path
+from clearspace.setup import selfinstall  # noqa: E402
 
 
 def build():
@@ -33,8 +33,8 @@ def build():
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--windowed",
         "--name", "Clearspace", "--icon", ICON,
-        "--add-data", f"{os.path.join(ROOT, 'web')};web",
-        "--add-data", f"{os.path.join(ROOT, 'rules.json')};.",
+        "--add-data", f"{os.path.join(ROOT, 'clearspace', 'web')};web",
+        "--add-data", f"{os.path.join(ROOT, 'clearspace', 'rules.json')};.",
         "--distpath", os.path.join(BUILD, "dist"), "--workpath", os.path.join(BUILD, "work"),
         "--specpath", BUILD,
         os.path.join(ROOT, "app.py"),
@@ -66,8 +66,8 @@ def install():
     shutil.copy2(ICON, icon)
     # The Desktop and Start menu can be moved (OneDrive, Group Policy): Windows is asked where they are.
     links = selfinstall.create_shortcuts(target, icon)
-    with open(os.path.join(ROOT, "app.py"), encoding="utf-8") as f:
-        version = re.search(r'^VERSION = "([^"]+)"', f.read(), re.M).group(1)
+    with open(os.path.join(ROOT, "clearspace", "__init__.py"), encoding="utf-8") as f:
+        version = re.search(r'^__version__ = "([^"]+)"', f.read(), re.M).group(1)
     selfinstall.register(target, icon, version)
     print(f"Installed {target} ({os.path.getsize(target) / 1e6:.1f} MB), version {version}")
     for lnk in links:

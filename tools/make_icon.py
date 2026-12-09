@@ -1,6 +1,6 @@
 """Draw the Clearspace icon (a treemap of a disk, like the one in Disk usage) without any image library.
 
-Writes web/icon.png (window icon) and tools/clearspace.ico (the .exe icon).
+Writes clearspace/web/icon.png (window icon) and tools/clearspace.ico (the .exe icon).
 """
 import os
 import struct
@@ -74,7 +74,7 @@ def ico(images):
 if __name__ == "__main__":
     sizes = [16, 24, 32, 48, 64, 256]
     images = [(n, png(n)) for n in sizes]
-    with open(os.path.join(ROOT, "web", "icon.png"), "wb") as f:
+    with open(os.path.join(ROOT, "clearspace", "web", "icon.png"), "wb") as f:
         f.write(dict(images)[64])
     with open(os.path.join(HERE, "clearspace.ico"), "wb") as f:
         f.write(ico(images))

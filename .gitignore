@@ -7,17 +7,5 @@ build/
 dist/
 *.spec
 
-# Local data written when running from source (DATA_DIR is the project folder in dev)
-logs/
-history/
-backups/
-dism/
-startup_services.json
-dupes_cache.db
-*.sqlite
-*.db
-
-# Command output while jobs run
-work/
-ignored_updates.json
-monitor.json
+# What Clearspace writes when run from source (logs, scan history, backups, settings)
+data/
