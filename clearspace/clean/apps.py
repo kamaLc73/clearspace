@@ -179,18 +179,25 @@ def read_programs():
     return out
 
 
-PS_INVENTORY = r"""
+# Two PowerShell runs at once (Get-StartApps alone takes seconds), while the desktop programs are
+# already listed and measured.
+PS_STORE = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $store = @(Get-AppxPackage | Where-Object { -not $_.IsFramework -and -not $_.NonRemovable -and $_.SignatureKind -eq 'Store' } |
   ForEach-Object { [ordered]@{ name = $_.Name; full = $_.PackageFullName; family = $_.PackageFamilyName;
                                loc = $_.InstallLocation; version = "$($_.Version)"; publisher = $_.Publisher } })
-$start = @(Get-StartApps | ForEach-Object { [ordered]@{ name = $_.Name; id = $_.AppID } })
 $sh = New-Object -ComObject WScript.Shell
 $lnk = @{}
 $list = $env:CS_LNKS | ConvertFrom-Json  # PowerShell 5 returns the array as one object
 foreach ($p in $list) { if ($p -and (Test-Path -LiteralPath $p)) { $lnk[$p] = $sh.CreateShortcut($p).TargetPath } }
-[ordered]@{ store = $store; start = $start; lnk = $lnk } | ConvertTo-Json -Depth 4 -Compress
+[ordered]@{ store = $store; lnk = $lnk } | ConvertTo-Json -Depth 4 -Compress
+"""
+PS_START_APPS = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$start = @(Get-StartApps | ForEach-Object { [ordered]@{ name = $_.Name; id = $_.AppID } })
+[ordered]@{ start = $start } | ConvertTo-Json -Depth 4 -Compress
 """
 
 
@@ -326,51 +333,59 @@ class Inventory:
     def _collect(self):
         programs = read_programs()
         exes, families, lnks = user_assist()
-        try:
-            r = _powershell(PS_INVENTORY, {"CS_LNKS": json.dumps(list(lnks))})
-            ps = json.loads(r.stdout or "{}")
-        except (OSError, subprocess.TimeoutExpired, ValueError):
-            ps = {}
-        start_names = {}
-        for s in ps.get("start") or []:
-            if s.get("id") and "!" in s["id"]:
-                start_names.setdefault(s["id"].split("!")[0].lower(), s.get("name"))
-        lnk_targets = {}  # target folder-ish path -> last start through that shortcut
-        for p, target in (ps.get("lnk") or {}).items():
-            if target and p in lnks:
-                t = _norm(target)
-                lnk_targets[t] = max(lnk_targets.get(t, 0), lnks[p])
-        store = []
-        for s in ps.get("store") or []:
-            loc = s.get("loc") or ""
-            store.append({
-                "key": "appx\\" + s["full"], "kind": "store", "full": s["full"], "family": s["family"],
-                "name": start_names.get(s["family"].lower()) or s["name"], "publisher": _publisher_name(s.get("publisher")),
-                "version": s.get("version", ""), "location": loc, "loc_src": "package" if loc else "",
-                "reported": 0, "installed": os.path.getctime(loc) if loc and os.path.isdir(loc) else 0,
-                "uninstall": f"Remove-AppxPackage -Package {s['full']}", "machine": False, "quiet": "",
-                "shared_component": False, "blocked": "",
-            })
-        items = programs + store
-        for a in items:
+        for a in programs:
             a.update(size=0, files=0, size_src="", used=0, used_src="", exes=[], shared_with="")
-        self._mark_shared(items)
-        self.items = items  # list is shown while sizes are measured
+        self._mark_shared(programs)
+        self.items = list(programs)  # desktop programs show at once; Store apps follow
 
-        self.stage, self.total = "Measuring program folders", sum(1 for a in items if self._measurable(a))
-        prefetch = prefetch_times() if winapi.is_admin() else {}
+        def ps_json(script, env=None):
+            try:
+                return json.loads(_powershell(script, env).stdout or "{}") or {}
+            except (OSError, subprocess.TimeoutExpired, ValueError):
+                return {}
 
-        def work(a):
+        def measure_one(a):
             if self._measurable(a):
                 size, files, ex = measure(a["location"])
                 a.update(size=size, files=files, size_src="measured", exes=sorted(ex))
                 self.done += 1
             elif a["reported"]:
                 a.update(size=a["reported"], size_src="reported")
-            self._last_used(a, exes, families, lnk_targets, prefetch)
 
-        with ThreadPoolExecutor(6) as pool:
-            list(pool.map(work, sorted(items, key=lambda a: -a["reported"])))
+        self.stage, self.total = "Measuring program folders", sum(1 for a in programs if self._measurable(a))
+        with ThreadPoolExecutor(2) as ps_pool, ThreadPoolExecutor(6) as pool:
+            store_job = ps_pool.submit(ps_json, PS_STORE, {"CS_LNKS": json.dumps(list(lnks))})
+            start_job = ps_pool.submit(ps_json, PS_START_APPS)
+            prefetch = prefetch_times() if winapi.is_admin() else {}
+            list(pool.map(measure_one, sorted(programs, key=lambda a: -a["reported"])))
+            ps, starts = store_job.result(), start_job.result()
+            start_names = {}
+            for s in starts.get("start") or []:
+                if s.get("id") and "!" in s["id"]:
+                    start_names.setdefault(s["id"].split("!")[0].lower(), s.get("name"))
+            lnk_targets = {}  # target folder-ish path -> last start through that shortcut
+            for p, target in (ps.get("lnk") or {}).items():
+                if target and p in lnks:
+                    t = _norm(target)
+                    lnk_targets[t] = max(lnk_targets.get(t, 0), lnks[p])
+            store = []
+            for s in ps.get("store") or []:
+                loc = s.get("loc") or ""
+                store.append({
+                    "key": "appx\\" + s["full"], "kind": "store", "full": s["full"], "family": s["family"],
+                    "name": start_names.get(s["family"].lower()) or s["name"], "publisher": _publisher_name(s.get("publisher")),
+                    "version": s.get("version", ""), "location": loc, "loc_src": "package" if loc else "",
+                    "reported": 0, "installed": os.path.getctime(loc) if loc and os.path.isdir(loc) else 0,
+                    "uninstall": f"Remove-AppxPackage -Package {s['full']}", "machine": False, "quiet": "",
+                    "shared_component": False, "blocked": "",
+                    "size": 0, "files": 0, "size_src": "", "used": 0, "used_src": "", "exes": [], "shared_with": "",
+                })
+            items = programs + store
+            self.total += sum(1 for a in store if self._measurable(a))
+            self.items = items
+            list(pool.map(measure_one, store))
+        for a in items:
+            self._last_used(a, exes, families, lnk_targets, prefetch)
         self.stage = "Done"
 
     @staticmethod

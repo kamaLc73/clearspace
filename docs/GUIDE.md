@@ -47,7 +47,9 @@ first three parts once, then jump to the section you need.
   *No* and it still works, as a standard user, without the parts that need administrator.
 - **View**: dark or light theme, and the *Performance monitor* (see below).
 - **Tools**: *Empty Recycle Bin*, and shortcuts to Windows' own tools (Disk Cleanup, Storage Sense, Installed apps, DISM).
-- **Help**: *About Clearspace*.
+- **Help**: *Check for updates*, *About Clearspace*. Clearspace also checks GitHub for a new version
+  when it opens; if there is one, **Update to x.y.z** appears in the status bar. *Update and restart*
+  downloads it, checks it, replaces the installed copy and reopens the window. Nothing about your PC is sent.
 
 **Left side**: the sections, in five groups:
 - **Analyze**: see where your space goes.
@@ -125,6 +127,9 @@ after a question.
 
 **Shows**: how much space every folder and file takes, like a map of your drive. The big colored blocks
 are the biggest folders.
+
+**From Explorer**: right-click a folder or drive and choose **Analyze with Clearspace** (on Windows 11
+it is under *Show more options*) to open this page and scan it.
 
 **Why it matters**: you can't free space well without knowing where it went. Often one forgotten folder
 (old videos, a game, a backup) takes more than all junk combined.
@@ -426,6 +431,10 @@ all users ask for administrator permission.
   **Restore a backup** installs them again (for example after reinstalling Windows).
 - **Not connected**: devices you plugged in before (USB drives, phones, monitors). Removing one only
   removes its entry; Windows sets it up again when you plug it in.
+- **Graphics**: each NVIDIA, AMD or Intel graphics card with its driver version and how old it is.
+  **Open NVIDIA app** (or AMD Software, Intel Graphics Software) checks for and installs a newer driver;
+  **driver page** opens the maker's download page. On a laptop, the laptop maker's support page may have
+  a driver made for your model.
 - **This PC**: processor, memory, graphics, disks, network and battery.
 
 **Safe?** Yes. Drivers come only from Windows Update, tested for your PC. Before a firmware update, plug

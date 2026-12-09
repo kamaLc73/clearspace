@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import unicodedata
 import winreg
+from concurrent.futures import ThreadPoolExecutor
 
 from clearspace.core import cleaner
 from clearspace.core import tasks
@@ -258,13 +259,17 @@ class Software:
         job.stage = "Asking winget which programs have updates"
         self.error = ""
         try:
-            _, text = _winget(f"upgrade {FLAGS}")
-            updates = []
-            for r in parse_tables(text):
-                if r["available"]:
-                    updates.append({**r, "usable": usable_id(r)})
-            job.stage, job.percent = "Checking game components", 50
-            _, text = _winget(f"list {FLAGS}")
+            # both questions at once: each one waits seconds on winget's package sources
+            with ThreadPoolExecutor(2) as pool:
+                upgrade = pool.submit(_winget, f"upgrade {FLAGS}")
+                listed = pool.submit(_winget, f"list {FLAGS}")
+                _, text = upgrade.result()
+                updates = []
+                for r in parse_tables(text):
+                    if r["available"]:
+                        updates.append({**r, "usable": usable_id(r)})
+                job.stage, job.percent = "Checking game components", 50
+                _, text = listed.result()
             installed = {}
             for r in parse_tables(text):
                 if r["source"] == "winget" and WINGET_ID.match(r["id"]):

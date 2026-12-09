@@ -145,10 +145,11 @@ async function command(cmd) {
   if (cmd === "monitor") return toggleMonitor();
   if (cmd === "empty-bin") return emptyRecycleBin();
   if (cmd === "monitor-auto") return toggleMonitorAuto();
+  if (cmd === "update-check") return checkUpdate();
   if (cmd === "about") {
     const s = sys || {};
     return message("About Clearspace", `<p><b>Clearspace ${esc(s.version || "")}</b><br>Disk usage analyzer and cleaner for Windows.</p>
-      <p>Runs locally. Nothing is sent over the network.</p>
+      <p>Runs locally. The only network request asks GitHub for the latest version; nothing about this PC is sent.</p>
       <p class="muted">Activity log: ${esc(s.log_file || "")}</p>`);
   }
 }
@@ -2126,16 +2127,85 @@ async function loadLog() {
   }).join("");
 }
 
+// ================================================================== app updates
+// Asks GitHub for the latest release at start (quietly) and from Help > Check for updates.
+let updating = false;
+function showUpdate(u) {
+  const on = !!(u && u.newer);
+  $("#sb-update").classList.toggle("hidden", !on);
+  if (on) $("#sb-update a").textContent = `Update to ${u.latest}`;
+}
+async function checkUpdate(quiet = false) {
+  let u;
+  try {
+    u = await api("update/check");
+  } catch (e) {
+    if (!quiet) fail("Could not check for updates", e);
+    return;
+  }
+  showUpdate(u);
+  if (quiet) return;
+  if (!u.newer) return message("Check for updates", `<p>Clearspace ${esc(u.current)} is the latest version.</p>`);
+  const notes = u.notes ? `<pre class="notes">${esc(u.notes)}</pre>` : "";
+  if (!u.installable) {
+    return message("Update available", `<p>Clearspace ${esc(u.latest)} is available (you have ${esc(u.current)}).</p>${notes}
+      <p>You are running from source: update with <b>git pull</b>, or get it from <a class="link" href="${esc(u.page)}" target="_blank">the release page</a>.</p>`);
+  }
+  const ok = await dialog({
+    title: "Update available",
+    body: `<p>Clearspace ${esc(u.latest)} is available (you have ${esc(u.current)}). Download: ${fmt(u.size)}.</p>${notes}
+      <p>Clearspace restarts after the update. Searches and scans in progress are stopped.</p>`,
+    ok: "Update and restart",
+  });
+  if (ok) installUpdate();
+}
+async function installUpdate() {
+  try {
+    await api("update/install", {});
+  } catch (e) { return fail("Update failed", e); }
+  let s;
+  for (;;) {
+    await new Promise(r => setTimeout(r, 500));
+    try { s = await api("update/status"); } catch (e) { return fail("Update failed", e); }
+    if (s.state !== "downloading") break;
+    status(`Downloading Clearspace ${s.version}: ${s.total ? Math.floor(s.done * 100 / s.total) : 0}%`);
+  }
+  if (s.state !== "ready") return fail("Update failed", new Error(s.error || "Unknown error"));
+  status(`Restarting into Clearspace ${s.version}`);
+  updating = true;
+  try { await api("update/restart", {}); } catch (e) { updating = false; return fail("Restart failed", e); }
+  // the new copy takes over the same address: reload once it answers (it has a new token)
+  const started = Date.now();
+  for (;;) {
+    await new Promise(r => setTimeout(r, 700));
+    try {
+      const r = await fetch("/", { cache: "no-store" });
+      if (r.ok && !(await r.text()).includes(TOKEN)) { location.reload(); return; }
+    } catch { /* not up yet */ }
+    if (Date.now() - started > 30000) {
+      updating = false;
+      return message("Restart", "<p>Clearspace was updated but did not start again. Open it from the Start menu.</p>");
+    }
+  }
+}
+
 // ================================================================== start
 // Check in now and every 5 s; say bye when the window closes, so Clearspace quits at once.
 const PAGE_ID = Math.random().toString(36).slice(2);
-const ping = () => api("ping?page=" + PAGE_ID).catch(() => status("Clearspace is not running", "err"));
+const ping = () => api("ping?page=" + PAGE_ID).catch(() => { if (!updating) status("Clearspace is not running", "err"); });
 ping();
 setInterval(ping, 5000);
 addEventListener("pagehide", () => fetch("/api/bye?page=" + PAGE_ID, { headers: { "X-Token": TOKEN }, keepalive: true }));
 loadSystem().catch(e => fail("Cannot reach Clearspace", e));
 loadJunk();
 loadSchedule();
-// open a view from the address, e.g. http://127.0.0.1:8765/#junk
+setTimeout(() => checkUpdate(true), 3000);
+// open a view from the address, e.g. http://127.0.0.1:8765/#junk, or scan a folder: #analyze=C%3A%5CUsers
+// (Explorer's right-click "Analyze with Clearspace")
 const startView = location.hash.slice(1);
-if (startView && $(`.nav [data-view="${CSS.escape(startView)}"]`)) go(startView);
+if (startView.startsWith("analyze=")) {
+  const folder = decodeURIComponent(startView.slice(8));
+  history.replaceState(null, "", location.pathname);  // a reload doesn't scan again
+  go("usage");
+  if (folder) startScan(folder);
+} else if (startView && $(`.nav [data-view="${CSS.escape(startView)}"]`)) go(startView);

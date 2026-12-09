@@ -6,6 +6,7 @@ Apps > Installed apps like any other program, and puts shortcuts on the Desktop 
 Uninstalling (Clearspace.exe --uninstall) removes only what belongs to this copy:
 - the Uninstall entry, if its InstallLocation is this copy's folder;
 - shortcuts on the Desktop and in Start whose target is this copy's exe;
+- the "Analyze with Clearspace" right-click entry, if it starts this copy's exe;
 - the scheduled cleaning task, if it runs this copy's exe;
 - this copy's own files by name (Clearspace.exe, Clearspace-*.ico), then the folder if it is empty.
 Clearspace's data (activity log, scan history, caches, registry backups) is removed only when the
@@ -169,6 +170,13 @@ def uninstall(exe, quiet=False, remove_data=False, key_name=APP_KEY, dirs=None, 
     try:
         if monitor.remove_autostart(exe):
             done.append(f"startup {monitor.RUN_VALUE}")
+    except OSError:
+        pass
+    # "Analyze with Clearspace" in Explorer's right-click menu
+    try:
+        from clearspace.setup import shellmenu
+        if shellmenu.unregister(exe):
+            done.append("right-click menu entry")
     except OSError:
         pass
     # shortcuts pointing at this exe

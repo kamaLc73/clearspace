@@ -85,3 +85,59 @@ class Api(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Updates(unittest.TestCase):
+    def test_version_compare(self):
+        from clearspace.setup import updater
+        self.assertTrue(updater.newer("v1.3.0", "1.2.1"))
+        self.assertTrue(updater.newer("v1.10.0", "1.9.9"))
+        self.assertFalse(updater.newer("v1.2.1", "1.2.1"))
+        self.assertFalse(updater.newer("v1.2.0", "1.2.1"))
+        self.assertFalse(updater.newer("", "1.2.1"))
+
+    def test_verify_and_swap(self):
+        import hashlib
+        import tempfile
+        from clearspace.setup import updater
+        with tempfile.TemporaryDirectory() as d:
+            exe, new = os.path.join(d, "Clearspace.exe"), os.path.join(d, "Clearspace.exe.new")
+            with open(exe, "wb") as f:
+                f.write(b"MZold")
+            with open(new, "wb") as f:
+                f.write(b"MZnew!")
+            sha = hashlib.sha256(b"MZnew!").hexdigest()
+            updater.verify(new, 6, "sha256:" + sha, sha)
+            with self.assertRaises(RuntimeError):
+                updater.verify(new, 7, "", sha)
+            with self.assertRaises(RuntimeError):
+                updater.verify(new, 6, "sha256:" + "0" * 64, sha)
+            updater.swap(exe, new)
+            with open(exe, "rb") as f:
+                self.assertEqual(f.read(), b"MZnew!")
+            self.assertTrue(os.path.isfile(os.path.join(d, "Clearspace.old")))
+            self.assertFalse(os.path.exists(new))
+
+    def test_install_refused_from_source(self):
+        from clearspace.setup import updater
+        with self.assertRaises(RuntimeError):
+            updater.Updater().start()
+
+    def test_window_check(self):
+        from clearspace.core import winapi
+        self.assertIsInstance(winapi.window_exists("no such window title 7f3a", "Chrome_WidgetWin_1"), bool)
+
+
+class Extras(unittest.TestCase):
+    def test_right_click_path(self):
+        from clearspace.setup import shellmenu
+        self.assertEqual(shellmenu.clean_path('C:"'), "C:\\")
+        self.assertEqual(shellmenu.clean_path("D:"), "D:\\")
+        self.assertEqual(shellmenu.clean_path(r"C:\Users\me\Desktop"), r"C:\Users\me\Desktop")
+        self.assertEqual(shellmenu.clean_path(""), "")
+
+    def test_nvidia_version(self):
+        from clearspace.maintain import drivers
+        self.assertEqual(drivers.nvidia_version("32.0.15.6094"), "560.94")
+        self.assertEqual(drivers.nvidia_version("32.0.16.1091"), "610.91")
+        self.assertEqual(drivers.nvidia_version("odd"), "odd")

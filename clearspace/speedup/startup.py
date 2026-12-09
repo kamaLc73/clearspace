@@ -22,6 +22,7 @@ import subprocess
 import time
 import winreg
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 from clearspace.core import cleaner
 from clearspace.core import winapi
@@ -42,31 +43,50 @@ SERVICES_FILE = os.path.join(cleaner.DATA_DIR, "startup_services.json")  # servi
 SCHTASKS = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "System32", "schtasks.exe")
 SC = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "System32", "sc.exe")
 
-PS_NAMES = r"""
+# Three PowerShell runs at once (each takes a second or more to start), so the list shows sooner.
+PS_LINKS_TASKS = r"""
 $ErrorActionPreference = 'SilentlyContinue'
 $sh = New-Object -ComObject WScript.Shell
 $lnks = @{}
 $list = $env:CS_LNKS | ConvertFrom-Json
 foreach ($p in $list) { $l = $sh.CreateShortcut($p); $lnks[$p] = @($l.TargetPath, $l.Arguments) }
-$apps = @{}
-foreach ($a in Get-StartApps) { $f = $a.AppID.Split('!')[0]; if (-not $apps.ContainsKey($f)) { $apps[$f] = $a.Name } }
+# Task Scheduler's own COM interface: the same tasks as Get-ScheduledTask, several times faster.
+$STATES = @{ 0 = 'Unknown'; 1 = 'Disabled'; 2 = 'Queued'; 3 = 'Ready'; 4 = 'Running' }
 $tasks = @()
-foreach ($t in Get-ScheduledTask) {
-  if ($t.TaskPath -like '\Microsoft\*') { continue }
-  $trig = @($t.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger', 'MSFT_TaskBootTrigger' })
-  if (-not $trig.Count) { continue }
-  $a = @($t.Actions | Where-Object { $_.Execute })[0]
-  if (-not $a) { continue }
-  $tasks += @{ path = $t.TaskPath + $t.TaskName; name = $t.TaskName; state = [string]$t.State; exe = $a.Execute;
-               args = $a.Arguments; user = [string]$t.Principal.UserId; level = [string]$t.Principal.RunLevel;
-               boot = [bool]($trig | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }) }
+$svc = New-Object -ComObject Schedule.Service
+$svc.Connect()
+function Walk($folder) {
+  foreach ($t in $folder.GetTasks(1)) {
+    $d = $t.Definition
+    $trig = @($d.Triggers | Where-Object { $_.Type -in 8, 9 })  # boot, logon
+    if (-not $trig.Count) { continue }
+    $a = @($d.Actions | Where-Object { $_.Type -eq 0 -and $_.Path })[0]  # start a program
+    if (-not $a) { continue }
+    $script:tasks += @{ path = $t.Path; name = $t.Name; state = $STATES[[int]$t.State]; exe = $a.Path;
+                        args = $a.Arguments; user = [string]$d.Principal.UserId;
+                        level = $(if ($d.Principal.RunLevel -eq 1) { 'Highest' } else { 'Limited' });
+                        boot = [bool]($trig | Where-Object { $_.Type -eq 8 }) }
+  }
+  foreach ($f in $folder.GetFolders(0)) { if ($f.Path -ne '\Microsoft') { Walk $f } }
 }
+Walk ($svc.GetFolder('\'))
+@{ lnks = $lnks; tasks = $tasks } | ConvertTo-Json -Depth 4 -Compress
+"""
+PS_SERVICES = r"""
+$ErrorActionPreference = 'SilentlyContinue'
 $mine = @($env:CS_SVCS | ConvertFrom-Json)
 $svcs = @(Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -or $mine -contains $_.Name } | ForEach-Object {
   @{ name = $_.Name; display = $_.DisplayName; state = [string]$_.State; mode = [string]$_.StartMode;
      delayed = [bool]$_.DelayedAutoStart; path = $_.PathName; pid = [int]$_.ProcessId } })
-@{ lnks = $lnks; apps = $apps; tasks = $tasks; services = $svcs } | ConvertTo-Json -Depth 4 -Compress
+@{ services = $svcs } | ConvertTo-Json -Depth 4 -Compress
 """
+PS_APP_NAMES = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+$apps = @{}
+foreach ($a in Get-StartApps) { $f = $a.AppID.Split('!')[0]; if (-not $apps.ContainsKey($f)) { $apps[$f] = $a.Name } }
+@{ apps = $apps } | ConvertTo-Json -Depth 4 -Compress
+"""
+_app_names = {"at": 0.0, "names": {}}  # Store app names change rarely: asked again after 10 minutes
 
 
 def _values(hive, path):
@@ -97,14 +117,26 @@ def _approval_bytes(enable):
     return b"\x03\0\0\0" + struct.pack("<Q", int((time.time() + 11644473600) * 1e7))
 
 
-def _names(lnks):
+def _ps_json(script, env=None):
     try:
-        r = _powershell(PS_NAMES, env={"CS_LNKS": json.dumps(lnks), "CS_SVCS": json.dumps(list(_our_services()))},
-                        timeout=90)
-        data = json.loads(r.stdout or "{}")
+        r = _powershell(script, env=env, timeout=90)
+        return json.loads(r.stdout or "{}") or {}
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        data = {}
-    return data.get("lnks") or {}, data.get("apps") or {}, data.get("tasks") or [], data.get("services") or []
+        return {}
+
+
+def _names(lnks, need_apps=True):
+    fresh = time.time() - _app_names["at"] < 600
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        lt = pool.submit(_ps_json, PS_LINKS_TASKS, {"CS_LNKS": json.dumps(lnks)})
+        sv = pool.submit(_ps_json, PS_SERVICES, {"CS_SVCS": json.dumps(list(_our_services()))})
+        ap = pool.submit(_ps_json, PS_APP_NAMES) if need_apps and not fresh else None
+        a, b = lt.result(), sv.result()
+        if ap is not None:
+            names = ap.result().get("apps") or {}
+            if names:
+                _app_names.update(at=time.time(), names=names)
+    return a.get("lnks") or {}, _app_names["names"], a.get("tasks") or [], b.get("services") or []
 
 
 def _our_services():
@@ -236,7 +268,7 @@ def list_items():
                                "command": "", "exe": "", "machine": False, "enabled": STORE_STATES[st],
                                "state": st, "off_at": 0, "where": f"HKCU\\{APPMODEL}\\{fam}\\{task}"})
     items += stores
-    targets, app_names, tasks, services = _names(lnks)
+    targets, app_names, tasks, services = _names(lnks, need_apps=bool(stores))
     me = os.environ.get("USERNAME", "").lower()
     for t in tasks:
         exe = os.path.expandvars((t.get("exe") or "").strip('"'))

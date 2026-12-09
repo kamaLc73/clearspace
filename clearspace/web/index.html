@@ -45,6 +45,8 @@
     </div>
     <div class="menu"><button class="menu-btn">Help</button>
       <div class="dropdown">
+        <button data-cmd="update-check">Check for updates</button>
+        <hr>
         <button data-cmd="about">About Clearspace</button>
       </div>
     </div>
@@ -623,12 +625,13 @@
 
       <!-- DRIVERS -->
       <section id="view-drivers" class="view">
-        <div class="head"><h1>Drivers</h1><p>Driver updates, devices with problems, and the drivers stored on this PC. Drivers come only from Windows Update, the same source Windows Settings uses. Changes need administrator permission.</p></div>
+        <div class="head"><h1>Drivers</h1><p>Driver updates, devices with problems, and the drivers stored on this PC. Clearspace installs drivers only from Windows Update, the same source Windows Settings uses; for graphics it opens the maker's own app or page. Changes need administrator permission.</p></div>
         <div class="tabs" id="dr-tabs">
           <button class="tab active" data-tab="dr-updates">Updates</button>
           <button class="tab" data-tab="dr-problems">Problems</button>
           <button class="tab" data-tab="dr-store">Driver store</button>
           <button class="tab" data-tab="dr-ghosts">Not connected</button>
+          <button class="tab" data-tab="dr-gpu">Graphics</button>
           <button class="tab" data-tab="dr-pc">This PC</button>
         </div>
         <div id="tab-dr-updates" class="tab-panel active">
@@ -725,6 +728,22 @@
             <span id="dr-gh-sel" class="sel-text">Nothing marked</span>
             <span class="spacer"></span>
             <button id="dr-gh-remove" class="btn primary" disabled>Remove marked</button>
+          </div>
+        </div>
+        <div id="tab-dr-gpu" class="tab-panel">
+          <div class="toolbar">
+            <button id="dr-gpu-refresh" class="btn">Check again</button>
+          </div>
+          <div class="content pad">
+            <p class="muted">Graphics drivers from NVIDIA, AMD and Intel are often newer than the ones Windows Update offers, and
+              matter most for games and video. Their makers don't publish which driver is the newest, so Clearspace shows how old
+              yours is and opens the maker's own app, which checks and installs, or its driver page. On a laptop, the PC maker's
+              support page may have a driver made for your model.</p>
+            <table class="grid" id="dr-gpu-table">
+              <thead><tr><th style="width:28%">Graphics card</th><th style="width:15%">Driver</th><th style="width:12%">Date</th>
+                <th style="width:15%">Status</th><th style="width:30%"></th></tr></thead>
+              <tbody><tr class="placeholder"><td colspan="5">Reading…</td></tr></tbody>
+            </table>
           </div>
         </div>
         <div id="tab-dr-pc" class="tab-panel">
@@ -909,6 +928,7 @@
   <footer class="statusbar">
     <span id="sb-busy"><i class="spinner"></i><span id="sb-time"></span></span>
     <span id="sb-msg" class="grow">Ready</span>
+    <span id="sb-update" class="hidden"><a class="link" data-cmd="update-check"></a></span>
     <span id="sb-drive"></span>
     <span id="sb-bin"></span>
     <span id="sb-admin"></span>

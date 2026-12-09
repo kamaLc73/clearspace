@@ -274,6 +274,11 @@ table.kv .num { text-align: right; font-variant-numeric: tabular-nums; }
 .statusbar > span + span { border-left: 1px solid var(--border); }
 .statusbar .grow { flex: 1; }
 .statusbar .err { color: var(--bad); }
+.statusbar #sb-update .link { font-weight: 600; }
+.gpu-good { color: var(--ok); }
+.gpu-warn { color: var(--warn); }
+.gpu-bad { color: var(--bad); }
+.dialog-body pre.notes { max-height: 200px; overflow: auto; margin: 8px 0; }
 
 /* ---------- dialog */
 .modal { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: rgba(0,0,0,.35); }

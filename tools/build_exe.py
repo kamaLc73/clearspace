@@ -69,6 +69,9 @@ def install():
     with open(os.path.join(ROOT, "clearspace", "__init__.py"), encoding="utf-8") as f:
         version = re.search(r'^__version__ = "([^"]+)"', f.read(), re.M).group(1)
     selfinstall.register(target, icon, version)
+    from clearspace.setup import shellmenu
+    shellmenu.register(target)
+    print('Right-click menu: "Analyze with Clearspace"')
     print(f"Installed {target} ({os.path.getsize(target) / 1e6:.1f} MB), version {version}")
     for lnk in links:
         print(f"Shortcut {lnk}")

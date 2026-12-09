@@ -67,6 +67,63 @@ KEEP_CLASSES = {"bluetooth", "audioendpoint", "softwaredevice", "volumesnapshot"
                 "extension", "biometric", "hdc", "scsiadapter", "keyboard", "mouse"}
 KEEP_PREFIXES = ("BTHENUM\\", "BTHLE\\", "BTHLEDEVICE\\", "BTH\\", "SWD\\", "ROOT\\", "ACPI\\", "HTREE\\",
                  "STORAGE\\VOLUME", "SW\\", "UMB\\", "BTHHFENUM\\", "BTHMODEM\\")
+# Graphics drivers: Windows Update often has an older one than the maker. NVIDIA, AMD and Intel have
+# no public service that says which driver is newest, so Clearspace shows the installed driver and
+# its age, and opens the maker's own app (which checks and installs) or the maker's driver page.
+_PF = os.environ.get("ProgramFiles", r"C:\Program Files")
+GPU_VENDORS = {
+    "10DE": {"name": "NVIDIA", "page": "https://www.nvidia.com/en-us/drivers/", "apps": [
+        ("NVIDIA app", os.path.join(_PF, "NVIDIA Corporation", "NVIDIA app", "CEF", "NVIDIA app.exe")),
+        ("GeForce Experience", os.path.join(_PF, "NVIDIA Corporation", "NVIDIA GeForce Experience",
+                                            "NVIDIA GeForce Experience.exe"))]},
+    "1002": {"name": "AMD", "page": "https://www.amd.com/en/support/download/drivers.html", "apps": [
+        ("AMD Software", os.path.join(_PF, "AMD", "CNext", "CNext", "RadeonSoftware.exe"))]},
+    "8086": {"name": "Intel", "page": "https://www.intel.com/content/www/us/en/support/detect.html", "apps": [
+        ("Intel Graphics Software", os.path.join(_PF, "Intel", "Intel Graphics Software", "IntelGraphicsSoftware.exe"))]},
+}
+PS_GPUS = r"""
+Save @(Get-CimInstance Win32_VideoController | ForEach-Object { @{ name = [string]$_.Name; driver = [string]$_.DriverVersion;
+  date = $(if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') } else { '' }); pnp = [string]$_.PNPDeviceID } })
+"""
+
+
+def nvidia_version(driver):
+    """Windows shows NVIDIA drivers as 32.0.15.6094; NVIDIA calls that one 560.94."""
+    digits = "".join(driver.split(".")[-2:])
+    return f"{digits[-5:-2]}.{digits[-2:]}" if len(digits) >= 5 and digits.isdigit() else driver
+
+
+def graphics():
+    items = []
+    for g in tasks.query(PS_GPUS, timeout=60) or []:
+        m = re.search(r"VEN_([0-9A-F]{4})", g.get("pnp", ""), re.I)
+        vid = m.group(1).upper() if m else ""
+        v = GPU_VENDORS.get(vid)
+        if not v:
+            continue  # Microsoft Basic Display, remote desktop and virtual adapters
+        app = next((n for n, path in v["apps"] if os.path.isfile(path)), "")
+        age = None
+        if g.get("date"):
+            age = (datetime.date.today() - datetime.date.fromisoformat(g["date"])).days
+        items.append({"name": g["name"], "vendor": v["name"], "vid": vid, "driver": g["driver"],
+                      "version": nvidia_version(g["driver"]) if vid == "10DE" else g["driver"],
+                      "date": g.get("date", ""), "age_days": age, "app": app})
+    return {"items": items}
+
+
+def open_vendor(vid, kind):
+    """Open the maker's app, or its driver page. Only the fixed places above."""
+    import webbrowser
+    v = GPU_VENDORS[vid]
+    if kind == "app":
+        for _, path in v["apps"]:
+            if os.path.isfile(path):
+                os.startfile(path)
+                return
+        raise ValueError(f"No {v['name']} app is installed.")
+    webbrowser.open(v["page"])
+
+
 INSTANCE_ID = re.compile(r"^[A-Za-z0-9_\\&.\-{}#: ]{3,400}$")
 
 
@@ -201,10 +258,6 @@ PS_SYSINFO = r"""
 $cs = Get-CimInstance Win32_ComputerSystem; $os = Get-CimInstance Win32_OperatingSystem
 $bios = Get-CimInstance Win32_BIOS; $board = Get-CimInstance Win32_BaseBoard
 $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-$disks = @(); try { $disks = @(Get-PhysicalDisk | ForEach-Object { @{ name = [string]$_.FriendlyName;
-  media = [string]$_.MediaType; bus = [string]$_.BusType; size = [int64]$_.Size; health = [string]$_.HealthStatus } }) } catch {}
-$nets = @(); try { $nets = @(Get-NetAdapter -Physical | ForEach-Object { @{ name = [string]$_.InterfaceDescription;
-  status = [string]$_.Status; speed = [string]$_.LinkSpeed } }) } catch {}
 Save @{
   maker = [string]$cs.Manufacturer; model = [string]$cs.Model; ram = [int64]$cs.TotalPhysicalMemory
   os = [string]$os.Caption; release = [string]$cv.DisplayVersion; build = "$($os.BuildNumber).$($cv.UBR)"
@@ -217,9 +270,21 @@ Save @{
     date = $(if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') } else { '' }); mode = [string]$_.VideoModeDescription } })
   memory = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { @{ size = [int64]$_.Capacity; speed = [int]$_.ConfiguredClockSpeed;
     maker = ([string]$_.Manufacturer).Trim(); slot = [string]$_.DeviceLocator } })
-  disks = $disks; nets = $nets
   battery = @(Get-CimInstance Win32_Battery | ForEach-Object { @{ name = [string]$_.Name; charge = [int]$_.EstimatedChargeRemaining } })
 }
+"""
+
+# Disks and network adapters each take seconds (their PowerShell modules load slowly): asked at the
+# same time as the rest.
+PS_DISKS = r"""
+$disks = @(); try { $disks = @(Get-PhysicalDisk | ForEach-Object { @{ name = [string]$_.FriendlyName;
+  media = [string]$_.MediaType; bus = [string]$_.BusType; size = [int64]$_.Size; health = [string]$_.HealthStatus } }) } catch {}
+Save @{ disks = $disks }
+"""
+PS_NETS = r"""
+$nets = @(); try { $nets = @(Get-NetAdapter -Physical | ForEach-Object { @{ name = [string]$_.InterfaceDescription;
+  status = [string]$_.Status; speed = [string]$_.LinkSpeed } }) } catch {}
+Save @{ nets = $nets }
 """
 
 PS_WU_SEARCH = r"""
@@ -307,7 +372,13 @@ class Drivers:
         return {"items": driver_store(), "admin": winapi.is_admin()}
 
     def sysinfo(self):
-        return tasks.query(PS_SYSINFO, timeout=90)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(3) as pool:
+            main, disks, nets = (pool.submit(tasks.query, ps, 90) for ps in (PS_SYSINFO, PS_DISKS, PS_NETS))
+            info = main.result() or {}
+            info["disks"] = (disks.result() or {}).get("disks", [])
+            info["nets"] = (nets.result() or {}).get("nets", [])
+        return info
 
     def status(self):
         return {"updates": self.updates, "ghosts": self.ghosts, "admin": winapi.is_admin(),

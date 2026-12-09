@@ -665,6 +665,33 @@ async function loadPc() {
     (arr(i.battery).length ? box("Battery", kv(arr(i.battery).map(b => [b.name, `${b.charge}% charged`]))) : "");
 }
 
+// graphics drivers
+async function loadGpu() {
+  dr.loaded.gpu = true;
+  const tb = $("#dr-gpu-table tbody");
+  let r;
+  try { r = await api("drivers/graphics"); } catch (e) { tb.innerHTML = ""; return fail("Cannot read the graphics cards", e); }
+  if (!r.items.length) { tb.innerHTML = '<tr class="placeholder"><td colspan="5">No NVIDIA, AMD or Intel graphics found.</td></tr>'; return; }
+  tb.innerHTML = r.items.map(g => {
+    const months = g.age_days == null ? null : Math.floor(g.age_days / 30.4);
+    const st = months == null ? ["Date unknown", ""] : months < 4 ? ["Recent", "gpu-good"]
+      : months < 12 ? [`${months} months old`, "gpu-warn"] : [`${(months / 12).toFixed(1)} years old`, "gpu-bad"];
+    return `<tr><td title="${esc(g.name)}">${esc(g.name)}</td><td class="num" title="${esc(g.driver)}">${esc(g.version)}</td><td class="num">${esc(g.date)}</td>
+      <td class="${st[1]}" title="${esc(st[0])}">${esc(st[0])}</td>
+      <td>${g.app ? `<button class="btn small" data-gpu="${esc(g.vid)}" data-kind="app">Open ${esc(g.app)}</button> ` : ""}
+        <button class="btn small" data-gpu="${esc(g.vid)}" data-kind="page">${esc(g.vendor)} driver page</button></td></tr>`;
+  }).join("");
+}
+$("#dr-gpu-table").onclick = async e => {
+  const b = e.target.closest("[data-gpu]");
+  if (!b) return;
+  try {
+    await api("drivers/graphics/open", { vid: b.dataset.gpu, kind: b.dataset.kind });
+    status(b.dataset.kind === "app" ? `Opened ${b.textContent.replace(/^Open /, "")}` : "Opened the driver page in your browser");
+  } catch (err) { fail("Cannot open", err); }
+};
+$("#dr-gpu-refresh").onclick = loadGpu;
+
 $$("#dr-tabs .tab").forEach(t => t.onclick = () => drTab(t.dataset.tab));
 function drTab(tab) {
   dr.tab = tab;
@@ -674,6 +701,7 @@ function drTab(tab) {
   if (tab === "dr-problems" && !dr.loaded.problems) loadProblems();
   if (tab === "dr-store" && !dr.loaded.store) loadStore();
   if (tab === "dr-pc" && !dr.loaded.pc) loadPc();
+  if (tab === "dr-gpu" && !dr.loaded.gpu) loadGpu();
 }
 onView.drivers = async () => {
   if (dr.status) return;
@@ -687,6 +715,7 @@ onRefresh.drivers = () => {
   if (dr.tab === "dr-problems") loadProblems();
   else if (dr.tab === "dr-store") loadStore();
   else if (dr.tab === "dr-pc") loadPc();
+  else if (dr.tab === "dr-gpu") loadGpu();
 };
 
 // ================================================================== repair Windows

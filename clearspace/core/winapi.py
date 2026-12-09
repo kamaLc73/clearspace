@@ -356,3 +356,23 @@ def processes():
 def boot_time() -> float:
     _k32.GetTickCount64.restype = ctypes.c_ulonglong
     return time.time() - _k32.GetTickCount64() / 1000
+
+
+_WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+
+def window_exists(title: str, class_name: str) -> bool:
+    """True if a top-level window with exactly this title and class exists (open or minimized)."""
+    user32 = ctypes.windll.user32
+    found = []
+    buf = ctypes.create_unicode_buffer(256)
+
+    def each(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and user32.GetClassNameW(hwnd, buf, 256) and buf.value == class_name:
+            if user32.GetWindowTextW(hwnd, buf, 256) and buf.value == title:
+                found.append(hwnd)
+                return False
+        return True
+
+    user32.EnumWindows(_WNDENUMPROC(each), 0)
+    return bool(found)

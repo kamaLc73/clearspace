@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 import winreg
@@ -36,6 +37,8 @@ from clearspace.speedup import monitor
 from clearspace.clean import regscan
 from clearspace.maintain import repair
 from clearspace.setup import schedule
+from clearspace.setup import shellmenu
+from clearspace.setup import updater
 from clearspace.clean import shortcuts
 from clearspace.maintain import software
 from clearspace.speedup import startup
@@ -75,6 +78,7 @@ empty_folders = shortcuts.EmptyFolderFinder()
 shortcut_cache = {"items": []}
 update_remover = extras.UpdateRemover()
 shredder = extras.Shredder()
+app_update = updater.Updater()
 junk_lock = threading.Lock()
 
 SYSTEM_TOOLS = {
@@ -107,6 +111,7 @@ GET_ROUTES = {  # route -> function(query) for the maintenance views
     "drivers/problems": lambda q: devices.problems(),
     "drivers/store": lambda q: devices.store(),
     "drivers/sysinfo": lambda q: devices.sysinfo(),
+    "drivers/graphics": lambda q: drivers.graphics(),
     "repair": lambda q: fixer.status(),
     "repair/security": lambda q: fixer.security(),
     "shortcuts": lambda q: shortcuts_scan(),
@@ -119,6 +124,8 @@ GET_ROUTES = {  # route -> function(query) for the maintenance views
     "shred/status": lambda q: shredder.job.status(),
     "usage/search": lambda q: scanner.search(q.get("q", "")),
     "monitor": lambda q: monitor.status(),
+    "update/check": lambda q: updater.check(),
+    "update/status": lambda q: app_update.status(),
 }
 
 
@@ -152,6 +159,7 @@ POST_ROUTES = {  # route -> function(body)
     "drivers/restore": _ok(lambda b: devices.restore(b["folder"])),
     "drivers/ghosts": _ok(lambda b: devices.scan_ghosts()),
     "drivers/ghosts/remove": _ok(lambda b: devices.remove_ghosts(list(b["ids"]))),
+    "drivers/graphics/open": _ok(lambda b: drivers.open_vendor(str(b["vid"]), str(b["kind"]))),
     "drivers/device": _ok(lambda b: devices.device_action(b["action"], b.get("id", ""))),
     "repair/run": _ok(lambda b: fixer.run(b["tool"], b.get("drive", ""))),
     "repair/plan": _ok(lambda b: fixer.set_plan(b["guid"])),
@@ -172,6 +180,7 @@ POST_ROUTES = {  # route -> function(body)
     "monitor/start": lambda b: {"ok": monitor.start()},
     "monitor/stop": lambda b: {"ok": monitor.stop()},
     "monitor/autostart": _ok(lambda b: monitor.set_autostart(bool(b["on"]))),
+    "update/install": _ok(lambda b: app_update.start()),
 }
 
 
@@ -452,6 +461,18 @@ class Handler(BaseHTTPRequestHandler):
                     args = f'"{os.path.join(cleaner.ROOT, "app.py")}" {args}' + (" --window" if self.server.window else "")
                 ok = elevate_self(args) if cleaner.FROZEN else winapi.run_elevated(sys.executable, args)
                 return self._json({"ok": ok})
+            if route == "update/restart":
+                if app_update.state != "ready":
+                    return self._json({"error": "No update is ready"}, 400)
+                # the new copy takes over this port once we have stopped; this window reloads into it
+                monitor_on = app_update.monitor_here and monitor.stop()
+                exe = os.path.abspath(sys.executable)
+                monitor.launch([exe, "--reattach", "--port", str(self.server.server_port)])
+                if monitor_on:
+                    threading.Thread(target=monitor.start, args=([exe, "--monitor"],), daemon=True).start()
+                self._json({"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return None
             if route == "quit":
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -490,6 +511,31 @@ def find_edge():
         return None
 
 
+# What Edge downloaded into Clearspace's own window profile before Clearspace turned that off.
+# The window doesn't use any of it. Default (the page's settings, such as the theme) is kept.
+EDGE_DOWNLOADS = ("component_crx_cache", "extensions_crx_cache", "ProvenanceData", "ProvenanceDataAllowList",
+                  "ProvenanceDataTensors", "BrowserMetrics", "DeferredBrowserMetrics", "Edge Entity Extraction",
+                  "Edge Wallet", "Edge Shopping", "Edge Sidebar", "Edge Signal Triggers", "Edge3pSerp",
+                  "EdgeLanguageDetectionModel", "OnDeviceHeadSuggestModel", "Speech Recognition",
+                  "Subresource Filter", "Ad Blocking", "Typosquatting", "ZxcvbnData", "hyphen-data",
+                  "EdgeEmojiLocales", "Nurturing", "WidevineCdm", "MEIPreload")
+
+
+def trim_profile(profile):
+    """Remove Edge's downloads from Clearspace's window profile, only while no Edge uses it."""
+    import shutil
+    lock = os.path.join(profile, "lockfile")
+    try:
+        if os.path.exists(lock):
+            os.remove(lock)  # refused while Edge runs with this profile
+    except OSError:
+        return
+    for name in EDGE_DOWNLOADS:
+        path = os.path.join(profile, name)
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def open_window(url):
     """Open the UI in an app window. Returns the window's process, or None if a browser tab was used."""
     edge = find_edge()
@@ -498,8 +544,14 @@ def open_window(url):
         return None
     # A separate profile keeps the window apart from the user's own Edge windows and settings.
     profile = os.path.join(cleaner.APP_DATA, "window-admin" if winapi.is_admin() else "window")
+    trim_profile(profile)
     return subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--start-maximized",
                              "--no-first-run", "--no-default-browser-check", "--disable-sync",
+                             # keep checking in while minimized or covered
+                             "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                             "--disable-backgrounding-occluded-windows",
+                             # the window shows a local page: no Edge downloads (shopping, wallet, AI models...)
+                             "--disable-component-update", "--disable-background-networking",
                              "--disable-features=Translate,msEdgeSidebarV2"])
 
 
@@ -513,8 +565,12 @@ def watch_window(proc, server):
             return
     # Edge passed the window to an Edge process that was already running (or a browser tab was
     # used), so we can't wait on it: stop when the last window said bye, or stopped checking in.
+    # While a Clearspace window is open (also minimized, or after the PC slept) we keep running.
     while True:
         time.sleep(1)
+        if window_open():
+            last_ping[0] = time.time()
+            continue
         now = time.time()
         if now - last_ping[0] >= 150:
             break
@@ -525,6 +581,25 @@ def watch_window(proc, server):
             if said_bye[0] and not pages and now - said_bye[0] >= 6:
                 break
     server.shutdown()
+
+
+def window_open():
+    """A Clearspace app window (Edge shows the page title, "Clearspace", as the window title)."""
+    try:
+        return winapi.window_exists("Clearspace", "Chrome_WidgetWin_1")
+    except OSError:
+        return False
+
+
+def register_menu():
+    """Keep "Analyze with Clearspace" in Explorer's right-click menu pointing at the installed copy."""
+    try:
+        from clearspace.setup import selfinstall
+        exe = os.path.abspath(sys.executable)
+        if selfinstall._same(selfinstall._entry(selfinstall.APP_KEY), os.path.dirname(exe)):
+            shellmenu.register(exe)
+    except OSError:
+        pass
 
 
 def elevate_self(params=""):
@@ -554,6 +629,8 @@ def main():
     parser.add_argument("--uninstall", action="store_true", help="remove the installed app (asks first)")
     parser.add_argument("--quiet", action="store_true", help="with --uninstall: no questions, keep the data")
     parser.add_argument("--monitor", action="store_true", help="show the performance monitor bar")
+    parser.add_argument("--reattach", action="store_true", help=argparse.SUPPRESS)  # after an update
+    parser.add_argument("--analyze", metavar="FOLDER", help="open Disk usage and scan this folder (Explorer's right-click)")
     args = parser.parse_args()
     if args.uninstall:
         if not cleaner.FROZEN:
@@ -566,27 +643,56 @@ def main():
         freed, removed, failed = schedule.run_clean()
         print(f"Removed {removed} files ({freed / 1e6:.1f} MB), skipped {failed}")
         return
+    updater.cleanup_old()
+    if not args.monitor:
+        threading.Thread(target=updater.cleanup_unpacked, daemon=True).start()
     window = (args.window or cleaner.FROZEN) and not args.no_browser
+    folder = shellmenu.clean_path(args.analyze) if args.analyze else ""
+    page = "#analyze=" + urllib.parse.quote(folder) if folder else ""
+    if window and cleaner.FROZEN and not args.reattach:
+        register_menu()
+    if args.reattach:
+        # Started by an update: take over the port once the old copy has stopped; its window reloads.
+        server = None
+        for _ in range(100):
+            try:
+                server = Server(("127.0.0.1", args.port), Handler)
+                break
+            except OSError:
+                time.sleep(0.2)
+        if server is None:
+            return
+        server.window = True
+        threading.Thread(target=watch_window, args=(None, server), daemon=True).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        server.server_close()
+        return
     if window and cleaner.FROZEN and not winapi.is_admin() and not already_running(args.port):
         # Clearspace runs as administrator: Windows asks at each start. If you say no, it runs as a
         # standard user. The monitor, the scheduled cleaning and the uninstaller never ask.
-        if elevate_self(f"--port {args.port}" if args.port != 8765 else ""):
+        params = f"--port {args.port}" if args.port != 8765 else ""
+        if folder:  # no backslash before the closing quote: it would escape it
+            params += f' --analyze "{folder.rstrip(chr(92))}"'
+        if elevate_self(params.strip()):
             return
     try:
         server = Server(("127.0.0.1", args.port), Handler)  # local only
     except OSError:
         if already_running(args.port):  # second launch: show the running instance
             url = f"http://127.0.0.1:{args.port}/"
-            open_window(url) if window else webbrowser.open(url)
+            open_window(url + page) if window else webbrowser.open(url + page)
             return
         server = Server(("127.0.0.1", 0), Handler)  # port taken by something else
     server.window = window
     url = f"http://127.0.0.1:{server.server_port}/"
     print(f"Clearspace running at {url}  (admin: {winapi.is_admin()})  Ctrl+C to stop")
     if window:
-        threading.Thread(target=watch_window, args=(open_window(url), server), daemon=True).start()
+        threading.Thread(target=watch_window, args=(open_window(url + page), server), daemon=True).start()
     elif not args.no_browser:
-        webbrowser.open(url)
+        webbrowser.open(url + page)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
