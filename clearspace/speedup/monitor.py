@@ -508,8 +508,10 @@ class Bar:
         self.values, self.meters = {}, {}
         col = 1
         for key, label, width in (("ram", "RAM", 4), ("cpu", "CPU", 4), ("disk", "DISK", 4), ("net", "NET", 9)):
+            if col > 1:  # a thin line between the parts
+                tk.Frame(bar, bg=LINE, width=1).grid(row=0, column=2 * col - 2, sticky="ns", pady=p(6))
             cell = tk.Frame(bar, bg=BG)
-            cell.grid(row=0, column=col, padx=(p(4), p(4)), sticky="w")
+            cell.grid(row=0, column=2 * col - 1, padx=(p(4) if col == 1 else p(6), p(6)), pady=p(2), sticky="w")
             tk.Label(cell, text=label, font=self.f_label, fg=MUTED, bg=BG, anchor="w", bd=0, pady=0).pack(fill="x")
             v = tk.Label(cell, text="–", font=self.f_value, fg=TEXT, bg=BG, anchor="w", width=width, pady=0, bd=0)
             v.pack(fill="x")
@@ -520,10 +522,15 @@ class Bar:
             if key != "net":
                 self.meters[key] = (m, m.create_rectangle(0, 0, 0, p(2), fill=ACCENT, outline=""))
             col += 1
-        self.arrow = tk.Label(bar, text=self.glyphs[0], font=self.f_icon, fg=MUTED, bg=BG, cursor="hand2",
-                              padx=p(5))
-        self.arrow.grid(row=0, column=col + 1, sticky="ns")
-        self._hover(self.arrow, MUTED, TEXT)
+        # the show-details arrow sits in a small round button
+        d = p(20)
+        self.arrow = tk.Canvas(bar, width=d, height=d, bg=BG, highlightthickness=0, cursor="hand2")
+        self.arrow.grid(row=0, column=2 * col + 1, padx=(p(3), p(6)))
+        self.discs = {False: self._disc_image(d, "#333333"), True: self._disc_image(d, "#424242")}
+        self.arrow_disc = self.arrow.create_image(d / 2, d / 2, image=self.discs[False])
+        self.arrow_icon = self.arrow.create_text(d / 2, d / 2 + p(0.5), text=self.glyphs[0], font=self.f_icon, fill=MUTED)
+        self.arrow.bind("<Enter>", lambda e: self._arrow_hover(True), add="+")
+        self.arrow.bind("<Leave>", lambda e: self._arrow_hover(False), add="+")
 
         self.details = tk.Frame(root, bg=BG)
         self._build_details()
@@ -644,17 +651,130 @@ class Bar:
             self._hover(link, ACCENT, TEXT)
 
     def _draw_boost(self, n):
-        """A rounded tile with a lightning bolt in the accent colour, n pixels square."""
-        c, r, e = self.boost, self.px(5), n - 1
+        """A lightning bolt in the accent colour, n pixels square: an outline, filled in under the mouse."""
+        c = self.boost
         c.configure(width=n, height=n)
-        tile = [r, 0, e - r, 0, e, 0, e, r, e, e - r, e, e, e - r, e, r, e, 0, e, 0, e - r, 0, r, 0, 0]
-        self.boost_circle = c.create_polygon(tile, smooth=True, fill="#2b2b2b", outline=LINE)
-        self.boost_icon = c.create_text(n / 2, n / 2, text=self.boost_glyph, font=self.f_boost, fill=ACCENT)
+        self.bolts = None
+        if self.boost_glyph != "RAM":
+            try:
+                self.bolts = {"normal": self._bolt_image(n, ACCENT, False), "hover": self._bolt_image(n, ACCENT, True),
+                              "busy": self._bolt_image(n, MUTED, False)}
+            except Exception:  # GDI could not draw it: the font's own outline, without the fill
+                self.bolts = None
+        if self.bolts:
+            self.boost_icon = c.create_image(n / 2, n / 2, image=self.bolts["normal"])
+        else:
+            self.boost_icon = c.create_text(n / 2, n / 2, text=self.boost_glyph, font=self.f_boost, fill=ACCENT)
+
+    def _bolt(self, state):
+        """Show the bolt as normal, hover (filled in) or busy (dimmed)."""
+        if self.bolts:
+            self.boost.itemconfigure(self.boost_icon, image=self.bolts[state])
+        else:
+            self.boost.itemconfigure(self.boost_icon,
+                                     fill={"normal": ACCENT, "hover": "#6aaef0", "busy": MUTED}[state])
+
+    def _bolt_image(self, n, colour, filled):
+        """The icon font's bolt, drawn by GDI four times larger and scaled down for smooth edges. Filled:
+        everything inside the outline is coloured too (what can't be reached from the edge of the picture)."""
+        g = ctypes.WinDLL("gdi32")
+        vp = ctypes.c_void_p
+        for name, res, args in (("CreateCompatibleDC", vp, [vp]), ("CreateDIBSection", vp, [vp, vp, ctypes.c_uint, vp, vp, ctypes.c_uint]),
+                                ("CreateFontW", vp, [ctypes.c_int] * 5 + [ctypes.c_uint] * 8 + [ctypes.c_wchar_p]),
+                                ("SelectObject", vp, [vp, vp]), ("DeleteObject", ctypes.c_int, [vp]),
+                                ("DeleteDC", ctypes.c_int, [vp]), ("SetBkMode", ctypes.c_int, [vp, ctypes.c_int]),
+                                ("SetTextColor", ctypes.c_uint, [vp, ctypes.c_uint]),
+                                ("TextOutW", ctypes.c_int, [vp, ctypes.c_int, ctypes.c_int, ctypes.c_wchar_p, ctypes.c_int])):
+            getattr(g, name).restype, getattr(g, name).argtypes = res, args
+        ss = 4
+        size = self.f_boost.actual("size")
+        em = round((-size if size < 0 else size * self.root.winfo_fpixels("1p")) * ss)
+        m = em * 2
+        header = (ctypes.c_uint32 * 10)(40, m, (-m) & 0xFFFFFFFF, 1 | (32 << 16), 0, 0, 0, 0, 0, 0)
+        bits = vp()
+        dc = g.CreateCompatibleDC(None)
+        bmp = g.CreateDIBSection(dc, ctypes.byref(header), 0, ctypes.byref(bits), None, 0)
+        font = g.CreateFontW(-em, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 3, 0, self.f_boost.actual("family"))
+        try:
+            g.SelectObject(dc, bmp)
+            g.SelectObject(dc, font)
+            g.SetBkMode(dc, 1)
+            g.SetTextColor(dc, 0xFFFFFF)
+            g.TextOutW(dc, em // 2, em // 2, self.boost_glyph, 1)
+            raw = ctypes.string_at(bits, m * m * 4)
+        finally:
+            g.DeleteObject(font)
+            g.DeleteObject(bmp)
+            g.DeleteDC(dc)
+        ink = bytearray(1 if raw[i * 4 + 1] > 127 else 0 for i in range(m * m))
+        if filled:  # mark the outside, from the edges; everything else is the bolt
+            outside, todo = bytearray(m * m), [i for i in range(m)] + [i * m for i in range(m)]
+            while todo:
+                i = todo.pop()
+                if outside[i] or ink[i]:
+                    continue
+                outside[i] = 1
+                x, y = i % m, i // m
+                if x > 0: todo.append(i - 1)
+                if x < m - 1: todo.append(i + 1)
+                if y > 0: todo.append(i - m)
+                if y < m - 1: todo.append(i + m)
+            ink = bytearray(0 if o else 1 for o in outside)
+        xs = [i % m for i in range(m * m) if ink[i]]
+        ys = [i // m for i in range(m * m) if ink[i]]
+        if not xs:
+            raise ValueError("no bolt drawn")
+        cx, cy = (min(xs) + max(xs) + 1) / 2, (min(ys) + max(ys) + 1) / 2
+        ox, oy = round(cx - n * ss / 2), round(cy - n * ss / 2)
+        fg = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+        bg = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5))
+        rows = []
+        for y in range(n):
+            row = []
+            for x in range(n):
+                hit = 0
+                for sy in range(ss):
+                    by = oy + y * ss + sy
+                    if 0 <= by < m:
+                        base = by * m
+                        for sx in range(ss):
+                            bx = ox + x * ss + sx
+                            if 0 <= bx < m and ink[base + bx]:
+                                hit += 1
+                t = hit / (ss * ss)
+                row.append("#%02x%02x%02x" % tuple(round(bg[k] + (fg[k] - bg[k]) * t) for k in range(3)))
+            rows.append("{" + " ".join(row) + "}")
+        import tkinter as tk
+        img = tk.PhotoImage(master=self.root, width=n, height=n)
+        img.put(" ".join(rows))
+        return img
 
     def _row_hover(self, it, over):
         it["over"] = over
         g = it["prog"]
         it["end"].configure(text=self.x_glyph if over and g and not g["protected"] else "")
+
+    def _arrow_hover(self, over):
+        self.arrow.itemconfigure(self.arrow_disc, image=self.discs[over])
+        self.arrow.itemconfigure(self.arrow_icon, fill=TEXT if over else MUTED)
+
+    def _disc_image(self, n, colour):
+        """A filled circle n pixels across on the bar's background, with smooth edges."""
+        import tkinter as tk
+        fg = tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+        bg = tuple(int(BG[i:i + 2], 16) for i in (1, 3, 5))
+        ss, r, rows = 4, n / 2, []
+        for y in range(n):
+            row = []
+            for x in range(n):
+                hit = sum(1 for sy in range(ss) for sx in range(ss)
+                          if (x + (sx + 0.5) / ss - r) ** 2 + (y + (sy + 0.5) / ss - r) ** 2 <= r * r)
+                t = hit / (ss * ss)
+                row.append("#%02x%02x%02x" % tuple(round(bg[k] + (fg[k] - bg[k]) * t) for k in range(3)))
+            rows.append("{" + " ".join(row) + "}")
+        img = tk.PhotoImage(master=self.root, width=n, height=n)
+        img.put(" ".join(rows))
+        return img
 
     def _hover(self, w, normal, over):
         w.bind("<Enter>", lambda e: w.configure(fg=over), add="+")
@@ -796,7 +916,7 @@ class Bar:
         root = self.root
         if self.details.winfo_ismapped():
             self.details.pack_forget()
-            self.arrow.configure(text=self.glyphs[0])
+            self.arrow.itemconfigure(self.arrow_icon, text=self.glyphs[0])
             y = root.winfo_y() if self.moved_back is None else self.moved_back  # it moved up to make room: go back
             root.geometry(f"{self.w}x{self.h_bar}+{root.winfo_x()}+{y}")
             self.moved_back = None
@@ -804,7 +924,7 @@ class Bar:
             self.programs.last_t = 0  # processor use is measured again from the next opening
         else:
             self.details.pack(fill="x")
-            self.arrow.configure(text=self.glyphs[1])
+            self.arrow.itemconfigure(self.arrow_icon, text=self.glyphs[1])
             x, y = root.winfo_x(), root.winfo_y()
             area = work_area(x + self.w // 2, y)
             if area and y + self.h_full > area[3]:
@@ -902,8 +1022,7 @@ class Bar:
     def _boost_hover(self, over):
         if self.freeing:
             return
-        self.boost.itemconfigure(self.boost_circle, fill="#353535" if over else "#2b2b2b")
-        self.boost.itemconfigure(self.boost_icon, fill="#6aaef0" if over else ACCENT)
+        self._bolt("hover" if over else "normal")
         if self.tip_kind == "result":  # leave what Free up RAM did on screen until it times out
             return
         if over:
@@ -915,7 +1034,7 @@ class Bar:
         if self.freeing:
             return
         self.freeing = True
-        self.boost.itemconfigure(self.boost_icon, fill=MUTED)  # dimmed while it works
+        self._bolt("busy")  # dimmed while it works
         self._tip("Freeing up RAM…", kind="result")
         result = {}
 
@@ -932,8 +1051,7 @@ class Bar:
                 self.root.after(150, wait)
                 return
             self.freeing = False
-            self.boost.itemconfigure(self.boost_circle, fill="#2b2b2b")
-            self.boost.itemconfigure(self.boost_icon, fill=ACCENT)
+            self._bolt("normal")
             if result["done"] is None:
                 self._tip("Could not free up RAM", 3000, "result")
                 return

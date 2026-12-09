@@ -17,8 +17,13 @@ New to cleaning a PC? Read the [beginner guide](docs/GUIDE.md).
 - Disk usage: folder sizes, largest files, file types
 - Clean junk, browsers, Windows Update files, duplicates and program leftovers
 - Uninstall programs, manage startup programs
-- Software and driver updates, Windows repair tools
-- Performance monitor on the desktop
+- Software and driver updates, including graphics drivers (NVIDIA, AMD, Intel)
+- Windows repair tools
+- "Analyze with Clearspace" when you right-click a folder or drive in Explorer
+- Updates itself: Help › Check for updates
+- Performance monitor on the desktop: RAM, CPU, disk and network, the programs using the most, and a Free up RAM button. It keeps running after you close the app.
+
+<img src="docs/screenshots/monitor.png" alt="Performance monitor bar with its details open" width="342">
 
 ## Run from source
 
