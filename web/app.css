@@ -212,7 +212,7 @@ table.kv td + td { padding-left: 32px; }
 table.kv td:first-child, .nowrap { white-space: nowrap; }
 table.kv td { vertical-align: top; }
 table.kv .num { text-align: right; font-variant-numeric: tabular-nums; }
-.box-actions { margin-top: 8px; }
+.box-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .choices { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; }
 .choices label { display: flex; align-items: center; gap: 6px; }
 .choices b { font-weight: 600; }
@@ -315,3 +315,12 @@ body.busy #sb-busy + span { border-left: 0; padding-left: 0; }
 @media (prefers-reduced-motion: reduce) {
   #busybar > i { animation-duration: 3s; }
 }
+
+/* ---------- maintenance views */
+.dialog-body label.check { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
+.dialog-body input.path { user-select: text; }
+#rp-tools td { vertical-align: top; padding-top: 5px; padding-bottom: 5px; }
+#rp-tools td .btn { margin-top: -2px; }
+pre.output { margin: 0; max-height: 170px; overflow: auto; white-space: pre-wrap; user-select: text; color: var(--muted); }
+#dr-pc fieldset.box { max-width: 760px; }
+.dialog-body li { overflow-wrap: anywhere; }

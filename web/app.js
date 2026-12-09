@@ -142,6 +142,8 @@ async function command(cmd) {
   if (cmd === "theme-light") return applyTheme("light");
   if (cmd === "admin") return restartAdmin();
   if (cmd === "exit") return quit();
+  if (cmd === "monitor") return toggleMonitor();
+  if (cmd === "monitor-auto") return toggleMonitorAuto();
   if (cmd === "about") {
     const s = sys || {};
     return message("About Clearspace", `<p><b>Clearspace ${esc(s.version || "")}</b><br>Disk usage analyzer and cleaner for Windows.</p>
@@ -201,7 +203,9 @@ function go(view) {
   if (view === "startup" && !su.data) loadStartup();
   if (view === "winupdate" && !wu.polling) loadWinupdate();
   if (view === "sysfiles" && !sf.polling) loadSysfiles();
+  onView[view]?.();
 }
+const onView = {}, onRefresh = {};  // filled by maint.js
 $$(".nav [data-view]").forEach(b => b.onclick = () => go(b.dataset.view));
 
 function refresh() {
@@ -215,19 +219,55 @@ function refresh() {
   else if (current === "winupdate" && !wu.polling) loadWinupdate();
   else if (current === "sysfiles" && !sf.polling) { sf.hibTouched = sf.pfTouched = false; loadSysfiles(); }
   else if (current === "log") loadLog();
+  else onRefresh[current]?.();
 }
 
 // ---------------------------------------------------------------- list behaviour
 // Click a row to focus it, use its checkbox (or Space, or double-click) to mark it,
-// right-click for a menu. Arrow keys move the focus.
+// right-click for a menu. Arrow keys move the focus. Several at once: the checkbox in the header
+// marks every row, Shift+click marks from the last checkbox clicked, Ctrl+A marks all (again: none).
 const lists = {};
 function rowFor(tbody, k) { return $$("tr[data-k]", tbody).find(r => r.dataset.k === k); }
+const markBoxes = L => $$("tr[data-k]", L.tbody).map(tr => [tr, $('td.cb input[type="checkbox"]', tr)]).filter(([, cb]) => cb && !cb.disabled);
+function setMark(L, tr, cb, on) {
+  if (cb.checked === on) return;
+  cb.checked = on;
+  L.toggle?.(tr.dataset.k, on, cb);
+}
+function markAll(L, on) {
+  for (const [tr, cb] of markBoxes(L)) setMark(L, tr, cb, on);
+  syncMarkAll(L);
+}
+function syncMarkAll(L) {
+  if (!L.all) return;
+  const boxes = markBoxes(L), n = boxes.filter(([, cb]) => cb.checked).length;
+  L.all.disabled = !boxes.length;
+  L.all.checked = !!boxes.length && n === boxes.length;
+  L.all.indeterminate = n > 0 && n < boxes.length;
+}
 function bindList(view, tbody, h) {
-  const L = lists[view] = { tbody, focusKey: null, ...h };
+  const L = lists[view] = { view, tbody, focusKey: null, anchor: null, ...h };
+  const th = $("thead th.cb", tbody.closest("table"));
+  if (th && !th.querySelector("input") && !h.noAll) {  // lists with their own header checkbox keep it
+    th.innerHTML = '<input type="checkbox" title="Mark all (Ctrl+A)">';
+    L.all = $("input", th);
+    L.all.onchange = () => markAll(L, L.all.checked);
+    new MutationObserver(() => syncMarkAll(L)).observe(tbody, { childList: true });
+  }
   tbody.addEventListener("click", e => {
     const tr = e.target.closest("tr[data-k]");
     if (!tr) return;
-    if (e.target.matches('input[type="checkbox"]')) { h.toggle?.(tr.dataset.k, e.target.checked, e.target); }
+    if (e.target.matches('input[type="checkbox"]')) {
+      const k = tr.dataset.k, on = e.target.checked;
+      h.toggle?.(k, on, e.target);
+      if (e.shiftKey && L.anchor != null && L.anchor !== k) {  // the rows between the two clicks
+        const boxes = markBoxes(L), keys = boxes.map(([r]) => r.dataset.k);
+        const a = keys.indexOf(L.anchor), b = keys.indexOf(k);
+        if (a >= 0 && b >= 0) boxes.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(([r, cb]) => setMark(L, r, cb, on));
+      }
+      L.anchor = k;
+      syncMarkAll(L);
+    }
     if (e.target.closest("a, button")) return;
     setFocus(view, tr.dataset.k, false);
   });
@@ -262,6 +302,8 @@ function toggleRow(view, tr) {
   if (!cb || cb.disabled) return;
   cb.checked = !cb.checked;
   lists[view].toggle?.(tr.dataset.k, cb.checked, cb);
+  lists[view].anchor = tr.dataset.k;
+  syncMarkAll(lists[view]);
 }
 
 document.addEventListener("keydown", e => {
@@ -273,15 +315,22 @@ document.addEventListener("keydown", e => {
   }
   if (e.key === "Escape") return closeMenus();
   if (e.target.closest("input, select")) return;
-  const L = lists[current];
+  let L = lists[current];
+  if (L && !L.tbody.offsetParent) L = Object.values(lists).find(x => x.tbody.offsetParent && x.tbody.closest(".view.active"));  // a view's other tab
   if (!L) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !L.noAll) {
+    const boxes = markBoxes(L);
+    if (!boxes.length) return;
+    e.preventDefault();
+    return markAll(L, !boxes.every(([, cb]) => cb.checked));
+  }
   const rows = $$("tr[data-k]", L.tbody);
   const i = rows.findIndex(r => r.dataset.k === L.focusKey);
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const next = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-    if (next) setFocus(current, next.dataset.k);
-  } else if (e.key === " " && i >= 0) { e.preventDefault(); toggleRow(current, rows[i]); }
+    if (next) setFocus(L.view, next.dataset.k);
+  } else if (e.key === " " && i >= 0) { e.preventDefault(); toggleRow(L.view, rows[i]); }
   else if (e.key === "Enter" && i >= 0 && L.open) L.open(rows[i].dataset.k);
   else if (e.key === "Delete" && i >= 0 && L.del) L.del(rows[i].dataset.k);
   else if (e.key === "Backspace" && L.back) { e.preventDefault(); L.back(); }
@@ -454,12 +503,48 @@ $("#clean-btn").onclick = async () => {
 };
 
 // ================================================================== disk usage
-const usage = { folder: null, items: [], sort: { key: "size", desc: true }, largest: [], lsort: { key: "size", desc: true }, sel: null, polling: false };
+const usage = { folder: null, items: [], sort: { key: "size", desc: true }, largest: [], lsort: { key: "size", desc: true }, sel: null, polling: false,
+  marked: new Map() };  // path -> item, kept while you move between folders and tabs
+// The checkbox cell of a disk usage row.
+const usageCb = it => `<td class="cb">${it.type === "rest" ? "" : `<input type="checkbox" ${usage.marked.has(it.path) ? "checked" : ""}>`}</td>`;
+function toggleUsage(k, on) {
+  const it = usageItem(k);
+  if (!it) return;
+  on ? usage.marked.set(it.path, it) : usage.marked.delete(it.path);
+  // the same item in the other tabs (Folders, Largest files, Search)
+  $$("#view-usage tr[data-k]").forEach(r => { if (r.dataset.k === it.path) { const c = $("td.cb input", r); if (c) c.checked = on; } });
+  [itemsList, largestList, lists["usage-search"]].forEach(L => L && syncMarkAll(L));  // lists.usage is the open tab's
+  updateUsageSel();
+}
+function updateUsageSel() {
+  const m = [...usage.marked.values()];
+  $("#usage-unmark").classList.toggle("hidden", !m.length);
+  const rec = $("#usage-recycle");
+  if (!m.length) {
+    const it = usage.sel;
+    $("#usage-sel").textContent = it ? `${it.path}   ${fmt(it.size)}` : "No item selected";
+    rec.textContent = "Move to Recycle Bin";
+    rec.disabled = !it || it.new === null;
+    return;
+  }
+  $("#usage-sel").textContent = `${plural(m.length, "item")} marked, ${fmt(m.reduce((s, i) => s + (i.size || 0), 0))}`;
+  rec.textContent = `Move ${m.length} marked to Recycle Bin`;
+  rec.disabled = false;
+}
+function clearUsageMarks() {
+  usage.marked.clear();
+  $$('#view-usage td.cb input[type="checkbox"]').forEach(cb => cb.checked = false);
+  $$('#view-usage th.cb input[type="checkbox"]').forEach(cb => { cb.checked = cb.indeterminate = false; });
+  updateUsageSel();
+}
+// A marked folder holds what is marked inside it: act on the folder only.
+const outermost = items => items.filter(i => !items.some(o => o !== i && i.path.toLowerCase().startsWith(o.path.toLowerCase().replace(/\\$/, "") + "\\")));
 async function startScan(path) {
   path = (path || $("#scan-path").value).trim();
   if (!path) return;
   $("#scan-path").value = path;
   try { await api("scan", { path }); } catch (e) { return fail("Cannot scan", e); }
+  clearUsageMarks();
   $("#scan-btn").disabled = true;
   $("#scan-cancel").disabled = false;
   $("#scan-progress").classList.remove("hidden");
@@ -483,6 +568,8 @@ async function pollScan() {
   $("#scan-progress").classList.add("hidden");
   if (s.state === "cancelled") return status("Scan stopped");
   usage.root = s.root;
+  $("#scan-export").disabled = false;
+  usageSearch.reset();
   if ($('.tab[data-tab="changes"]').classList.contains("active")) loadHistory();
   status(`Scanned ${s.root} in ${secs(s.elapsed)}: ${num(s.files)} files, ${fmt(s.bytes)}${fast ? " (file table)" : ""}` +
     `${s.skipped ? `, ${plural(s.skipped, "folder")} not accessible` : ""}${s.note ? ". " + s.note : ""}`);
@@ -494,10 +581,11 @@ $("#scan-btn").onclick = () => startScan();
 $("#scan-path").onkeydown = e => { if (e.key === "Enter") startScan(); };
 $("#scan-cancel").onclick = () => api("scan/cancel", {});
 
-$$(".tab").forEach(t => t.onclick = () => {
-  $$(".tab").forEach(x => x.classList.toggle("active", x === t));
-  $$(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + t.dataset.tab));
-  lists.usage = { folders: itemsList, largest: largestList, changes: changesList }[t.dataset.tab];
+$$("#view-usage .tab").forEach(t => t.onclick = () => {
+  $$("#view-usage .tab").forEach(x => x.classList.toggle("active", x === t));
+  $$("#view-usage .tab-panel").forEach(p => p.classList.toggle("active", p.id === "tab-" + t.dataset.tab));
+  lists.usage = { folders: itemsList, largest: largestList, changes: changesList, search: lists["usage-search"] }[t.dataset.tab];
+  if (t.dataset.tab === "search") $("#us-q").focus();
   if (t.dataset.tab === "folders") renderTreemap();
   if (t.dataset.tab === "changes") loadHistory();
 });
@@ -522,13 +610,13 @@ $("#up-btn").onclick = () => { const c = usage.folder?.crumbs; if (c?.length > 1
 function renderItems() {
   const tb = $("#items-table tbody");
   if (!usage.folder) return;
-  if (!usage.items.length) return placeholder(tb, 5, "This folder is empty.");
+  if (!usage.items.length) return placeholder(tb, 6, "This folder is empty.");
   const rest = usage.items.filter(i => i.type === "rest");
   const rows = [...sortRows(usage.items.filter(i => i.type !== "rest"), usage.sort), ...rest];
   const total = usage.folder.size || 1;
   tb.innerHTML = rows.map((it, idx) => {
     const name = it.type === "dir" ? esc(it.name) + "\\" : it.type === "rest" ? `<span class="muted">${esc(it.name)}</span>` : esc(it.name);
-    return `<tr data-k="${it.type === "rest" ? "rest" : esc(it.path)}">
+    return `<tr data-k="${it.type === "rest" ? "rest" : esc(it.path)}">${usageCb(it)}
       <td class="ellipsis" title="${esc(it.path)}">${name}${it.error ? ' <span class="muted">(not accessible)</span>' : ""}</td>
       <td class="num">${fmt(it.size)}</td>
       <td>${pcell(it.size / total * 100)}</td>
@@ -542,13 +630,14 @@ sortable($("#items-table"), usage.sort, renderItems);
 
 function usageItem(k) {
   if (!k || k === "rest") return null;
-  return usage.items.find(i => i.path === k) || usage.largest.find(i => i.path === k) || hist.cmp?.changes.find(i => i.path === k);
+  return usage.items.find(i => i.path === k) || usage.largest.find(i => i.path === k) || hist.cmp?.changes.find(i => i.path === k)
+    || usageSearch.items.find(i => i.path === k);
 }
 function selectUsage(k) {
   const it = usageItem(k);
   usage.sel = it || null;
-  $("#usage-sel").textContent = it ? `${it.path}   ${fmt(it.size)}` : "No item selected";
-  $("#usage-reveal").disabled = $("#usage-recycle").disabled = !it || it.new === null;
+  $("#usage-reveal").disabled = !it || it.new === null;
+  updateUsageSel();
 }
 function usageMenu(k) {
   const it = usageItem(k);
@@ -558,10 +647,20 @@ function usageMenu(k) {
     { label: "Show in Explorer", fn: () => api("reveal", { path: it.path }) },
     { label: "Copy path", fn: () => copyText(it.path) },
     "-",
-    { label: "Move to Recycle Bin", fn: () => recycleItem(it) },
+    ...usageDeleteMenu(it),
   ];
 }
+// Delete entries of a row's menu: on the marked items when the row is one of them.
+function usageDeleteMenu(it) {
+  const m = usage.marked.has(it.path) && usage.marked.size > 1 ? [...usage.marked.values()] : null;
+  return m
+    ? [{ label: `Move ${m.length} marked to Recycle Bin`, fn: () => recycleItems(m) },
+       { label: `Shred ${m.length} marked (delete for good)…`, fn: () => shredItems(outermost(m)) }]
+    : [{ label: "Move to Recycle Bin", fn: () => recycleItem(it) },
+       { label: "Shred (delete for good)…", fn: () => shredItems([it]) }];
+}
 const itemsList = bindList("usage", $("#items-table tbody"), {
+  toggle: toggleUsage,
   focus: selectUsage,
   open(k) { const it = usageItem(k); if (it?.type === "dir") openFolder(it.path); },
   del(k) { const it = usageItem(k); if (it) recycleItem(it); },
@@ -569,6 +668,7 @@ const itemsList = bindList("usage", $("#items-table tbody"), {
   menu: usageMenu,
 });
 const largestList = bindList("usage-largest", $("#largest-table tbody"), {
+  toggle: toggleUsage,
   focus: selectUsage,
   open(k) { api("reveal", { path: k }); },
   del(k) { const it = usageItem(k); if (it) recycleItem(it); },
@@ -647,8 +747,17 @@ function showInFolders(path) {
 }
 
 $("#usage-reveal").onclick = () => usage.sel && api("reveal", { path: usage.sel.path });
-$("#usage-recycle").onclick = () => usage.sel && recycleItem(usage.sel);
+$("#usage-recycle").onclick = () => usage.marked.size ? recycleItems([...usage.marked.values()]) : usage.sel && recycleItem(usage.sel);
+$("#usage-unmark").onclick = clearUsageMarks;
 
+function dropUsageItem(path) {
+  usage.items = usage.items.filter(i => i.path !== path);
+  usage.largest = usage.largest.filter(i => i.path !== path);
+  usageSearch.drop(path);
+  for (const k of [...usage.marked.keys()]) if (k === path || k.startsWith(path + "\\")) usage.marked.delete(k);
+  selectUsage(null);
+  renderItems(); renderLargest(); renderTreemap();
+}
 async function recycleItem(it) {
   const ok = await dialog({
     title: "Move to Recycle Bin",
@@ -660,13 +769,30 @@ async function recycleItem(it) {
   try {
     const r = (await api("recycle", { paths: [it.path] })).results[0];
     if (!r.ok) return message("Not moved", `<p>${esc(r.reason)}</p>`);
-    usage.items = usage.items.filter(i => i.path !== it.path);
-    usage.largest = usage.largest.filter(i => i.path !== it.path);
-    selectUsage(null);
-    renderItems(); renderLargest(); renderTreemap();
+    dropUsageItem(it.path);
     status(`Moved to Recycle Bin: ${it.path}`);
     loadSystem();
   } catch (e) { fail("Could not move to Recycle Bin", e); }
+}
+
+async function recycleItems(marked) {
+  const items = outermost(marked);
+  const ok = await dialog({
+    title: "Move to Recycle Bin",
+    body: `${listOf(items, i => i.path)}<p>${plural(items.length, "item")}, ${fmt(items.reduce((s, i) => s + (i.size || 0), 0))}</p>
+      <p>You can restore them from the Recycle Bin until it is emptied.</p>`,
+    ok: "Move to Recycle Bin",
+  });
+  if (!ok) return;
+  let results;
+  try { results = (await api("recycle", { paths: items.map(i => i.path) })).results; } catch (e) { return fail("Could not move to Recycle Bin", e); }
+  const moved = results.filter(r => r.ok), failed = results.filter(r => !r.ok);
+  moved.forEach(r => dropUsageItem(r.path));
+  status(`Moved ${plural(moved.length, "item")} to Recycle Bin`);
+  loadSystem();
+  if (failed.length) {
+    await message("Some items were not moved", `<ul>${failed.slice(0, 30).map(r => `<li>${esc(r.path)}: ${esc(r.reason)}</li>`).join("")}</ul>`);
+  }
 }
 
 // squarified treemap
@@ -730,8 +856,8 @@ async function loadLargest() {
 }
 function renderLargest() {
   const tb = $("#largest-table tbody");
-  if (!usage.largest.length) return placeholder(tb, 4, "No files found.");
-  tb.innerHTML = sortRows(usage.largest, usage.lsort).map(f => `<tr data-k="${esc(f.path)}">
+  if (!usage.largest.length) return placeholder(tb, 5, "No files found.");
+  tb.innerHTML = sortRows(usage.largest, usage.lsort).map(f => `<tr data-k="${esc(f.path)}">${usageCb(f)}
     <td class="ellipsis" title="${esc(f.name)}">${esc(f.name)}</td>
     <td class="tail muted" title="${esc(f.folder)}"><bdi>${esc(f.folder)}</bdi></td>
     <td class="num">${fmt(f.size)}</td><td class="num">${date(f.mtime)}</td></tr>`).join("");
@@ -1011,17 +1137,20 @@ document.addEventListener("change", e => {
 });
 
 // ================================================================== startup programs
-const su = { data: null, sort: { key: "on", desc: true }, sel: null, loading: false, busy: false };
+const su = { data: null, sort: { key: "on", desc: true }, sel: null, loading: false, busy: false, marked: new Set() };
+const markedStartup = () => (su.data?.items || []).filter(i => su.marked.has(i.id) && !i.locked);
 const SU_KIND = { run: "Registry", folder: "Startup folder", store: "Store app", task: "Scheduled task", service: "Service" };
 async function loadStartup() {
   if (su.loading) return;
   su.loading = true;
-  if (!su.data) placeholder($("#su-table tbody"), 6, "Reading startup programs…");
+  if (!su.data) placeholder($("#su-table tbody"), 7, "Reading startup programs…");
   status("Reading startup programs");
   try {
     const d = await api("startup");
     d.items.forEach(it => { it.on = it.enabled ? 1 : 0; it.mem = it.running?.mem || 0; it.delay = it.slowed?.ms || 0; it.type = SU_KIND[it.kind]; });
     su.data = d;
+    const ids = new Set(d.items.map(i => i.id));
+    [...su.marked].forEach(id => ids.has(id) || su.marked.delete(id));
   } catch (e) { return fail("Cannot read startup programs", e); } finally { su.loading = false; }
   renderStartup();
   status("Ready");
@@ -1039,8 +1168,9 @@ function renderStartup() {
   $("#su-table").classList.toggle("no-delay", !d.admin);
   $("#su-admin").classList.toggle("hidden", d.admin);
   const tb = $("#su-table tbody");
-  if (!list.length) { placeholder(tb, 6, "No startup programs."); return selectStartup(null); }
+  if (!list.length) { placeholder(tb, 7, "No startup programs."); return selectStartup(null); }
   tb.innerHTML = list.map(i => `<tr data-k="${esc(i.id)}" class="${i.enabled ? "" : "off"}">
+    <td class="cb"><input type="checkbox" ${su.marked.has(i.id) ? "checked" : ""} ${i.locked ? "disabled" : ""}></td>
     <td title="${esc(i.name)}">${esc(i.name)}${i.missing ? ' <span class="warn-text">(program not found)</span>' : ""}</td>
     <td class="muted" title="${esc(i.publisher)}">${esc(i.publisher)}</td>
     <td>${i.enabled ? "On" : "Off"}</td>
@@ -1054,10 +1184,18 @@ sortable($("#su-table"), su.sort, renderStartup);
 function selectStartup(id) {
   const i = id && su.data?.items.find(x => x.id === id);
   su.sel = i || null;
-  $("#su-sel").textContent = i ? i.name : "No program selected";
-  const btn = $("#su-toggle");
-  btn.textContent = i && !i.enabled ? "Turn on" : "Turn off";
-  btn.disabled = !i || !!i.locked || su.busy;
+  const btn = $("#su-toggle"), m = markedStartup();
+  $("#su-unmark").classList.toggle("hidden", !m.length);
+  if (m.length) {
+    const on = m.some(x => x.enabled);  // any turned on: turn those off; all off: turn them on
+    $("#su-sel").textContent = `${plural(m.length, "program")} marked`;
+    btn.textContent = `${on ? "Turn off" : "Turn on"} ${m.length} marked`;
+    btn.disabled = su.busy;
+  } else {
+    $("#su-sel").textContent = i ? i.name : "No program selected";
+    btn.textContent = i && !i.enabled ? "Turn on" : "Turn off";
+    btn.disabled = !i || !!i.locked || su.busy;
+  }
   $("#su-open").disabled = !i || !i.exe;
   if (!i) { $("#su-details").textContent = "Select a program to see how it starts."; return; }
   const r = i.running;
@@ -1077,6 +1215,12 @@ function selectStartup(id) {
   $("#su-details").innerHTML = lines.join("\n");
 }
 bindList("startup", $("#su-table tbody"), {
+  toggle(id, on) {
+    const i = su.data?.items.find(x => x.id === id);
+    if (!i || i.locked) return;
+    on ? su.marked.add(id) : su.marked.delete(id);
+    selectStartup(su.sel?.id);
+  },
   focus: selectStartup,
   open() { revealStartup(); },
   menu(id) {
@@ -1093,7 +1237,42 @@ function revealStartup() {
   const i = su.sel;
   if (i?.exe) api("reveal", { path: i.exe }).catch(e => fail("Cannot open the folder", e));
 }
+async function toggleMarkedStartup() {
+  const m = markedStartup();
+  const enable = !m.some(x => x.enabled);
+  const todo = m.filter(x => x.enabled !== enable);
+  const services = todo.filter(x => x.kind === "service").length;
+  const asks = !su.data.admin && todo.some(x => x.kind === "service" || x.machine);
+  const ok = await dialog({
+    title: `${enable ? "Turn on" : "Turn off"} ${plural(todo.length, "program")}`,
+    body: `${listOf(todo, x => x.name)}` +
+      (enable ? "<p>They will start when you sign in, as before.</p>" : "<p>They won't start when you sign in. You can turn them on again here.</p>") +
+      (services && !enable ? `<p class="muted">${plural(services, "service")} will be set to Manual: started only when a program asks for it.</p>` : "") +
+      (asks ? '<p class="muted">Windows may ask for administrator permission.</p>' : ""),
+    ok: enable ? "Turn on" : "Turn off",
+  });
+  if (!ok) return;
+  su.busy = true;
+  selectStartup(su.sel?.id);
+  const failed = [];
+  for (const [n, i] of todo.entries()) {
+    status(`${enable ? "Turning on" : "Turning off"} ${i.name} (${n + 1} of ${todo.length})`);
+    try {
+      const r = await api("startup/toggle", { id: i.id, enable, name: i.name });
+      if (!r.ok) { failed.push({ name: i.name, ok: false, message: r.message }); continue; }
+      i.enabled = enable; i.on = enable ? 1 : 0;
+      if (!enable) i.off_at = Date.now() / 1000;
+      su.marked.delete(i.id);
+    } catch (e) { failed.push({ name: i.name, ok: false, message: e.message }); }
+  }
+  su.busy = false;
+  renderStartup();
+  selectStartup(su.sel?.id);
+  status(`${plural(todo.length - failed.length, "program")} ${enable ? "turned on" : "turned off"}`);
+  if (failed.length) await message("Some were not changed", resultList(failed));
+}
 async function toggleStartup() {
+  if (markedStartup().length) return toggleMarkedStartup();
   const i = su.sel;
   if (!i || i.locked) return;
   const enable = !i.enabled;
@@ -1127,6 +1306,7 @@ async function toggleStartup() {
 }
 $("#su-toggle").onclick = toggleStartup;
 $("#su-open").onclick = revealStartup;
+$("#su-unmark").onclick = () => { su.marked.clear(); renderStartup(); selectStartup(su.sel?.id); };
 $("#su-show").onchange = renderStartup;
 $("#su-kind").onchange = renderStartup;
 $("#su-refresh").onclick = loadStartup;
@@ -1212,7 +1392,9 @@ $("#wu-clean").onclick = () => startWinupdate("clean");
 $("#wu-junk").onclick = () => go("junk");
 
 // ================================================================== installed programs
-const progs = { items: [], sort: { key: "size", desc: true }, polling: false, sel: null };
+const progs = { items: [], sort: { key: "size", desc: true }, polling: false, sel: null, marked: new Set() };
+const isUpdateKey = k => typeof k === "string" && k.startsWith("u:");
+const markedApps = () => progs.items.filter(a => progs.marked.has(a.key) && !a.blocked);
 const typeOf = a => a.kind === "store" ? "Store app" : a.shared_component ? "Runtime or driver" : "Program";
 async function refreshApps() {
   try { await api("apps/refresh", {}); } catch (e) { return fail("Cannot refresh", e); }
@@ -1253,12 +1435,16 @@ function visibleApps() {
     && (!f || a.name.toLowerCase().includes(f) || a.publisher.toLowerCase().includes(f)));
 }
 function renderApps() {
+  const updates = $("#apps-kind").value === "updates";
+  $("#apps-hide-shared").disabled = updates;
+  if (updates) return renderWinUpdates();
   const tb = $("#apps-table tbody");
   const list = sortRows(visibleApps(), progs.sort);
   const total = list.reduce((s, a) => s + a.size, 0);
   $("#apps-sum").textContent = progs.items.length ? `${plural(list.length, "program")}, ${fmt(total)}` : "";
-  if (!list.length) { placeholder(tb, 6, progs.items.length ? "No programs match the filter." : "Reading installed programs…"); return selectApp(null); }
+  if (!list.length) { placeholder(tb, 7, progs.items.length ? "No programs match the filter." : "Reading installed programs…"); return selectApp(null); }
   tb.innerHTML = list.map(a => `<tr data-k="${esc(a.key)}" class="${a.blocked ? "disabled" : ""}">
+    <td class="cb"><input type="checkbox" ${progs.marked.has(a.key) ? "checked" : ""} ${a.blocked ? "disabled" : ""}></td>
     <td title="${esc(a.name)}">${esc(a.name)}</td>
     <td class="muted" title="${esc(a.publisher)}">${esc(a.publisher)}</td>
     <td class="num">${a.size_src ? fmt(a.size) : a.location && !a.shared_with ? "Measuring" : ""}</td>
@@ -1270,6 +1456,7 @@ function renderApps() {
 }
 sortable($("#apps-table"), progs.sort, renderApps);
 function selectApp(key) {
+  if (isUpdateKey(key) || (!key && $("#apps-kind").value === "updates")) return selectWinUpdate(key);
   const a = key && progs.items.find(x => x.key === key);
   progs.sel = a || null;
   $("#apps-sel").textContent = a ? `${a.name}${a.version ? " " + a.version : ""}` : "No program selected";
@@ -1285,20 +1472,46 @@ function selectApp(key) {
   const used = a.used ? `${date(a.used)} (${a.used_src})` : "No record";
   const notes = [a.blocked, a.shared_component ? "Other programs may need this runtime or driver." : ""].filter(Boolean).join(" ");
   $("#apps-details").innerHTML = `<b>Location</b> ${esc(loc)}\n<b>Size</b> ${esc(size)}   <b>Last used</b> ${esc(used)}\n` +
-    `<b>Uninstall</b> <span class="mono">${esc(a.uninstall)}</span>${notes ? `\n<b>Note</b> ${esc(notes)}` : ""}`;
+    `<b>Uninstall</b> <span class="mono">${esc(a.uninstall)}</span>${a.quiet ? '   <span class="muted">(can uninstall quietly)</span>' : ""}` +
+    `${notes ? `\n<b>Note</b> ${esc(notes)}` : ""}`;
   updateAppButtons();
 }
 function updateAppButtons(running = progs.running) {
   progs.running = running;
-  const a = progs.sel;
+  const btn = $("#apps-uninstall");
+  if ($("#apps-kind").value === "updates") {
+    const m = markedUpdates();
+    $("#apps-unmark").classList.toggle("hidden", !m.length);
+    $("#apps-open").disabled = true;
+    btn.textContent = m.length ? `Uninstall ${m.length} marked` : "Uninstall update";
+    btn.disabled = wup.running || (!m.length && !wup.sel);
+    $("#apps-sel").textContent = m.length ? `${plural(m.length, "update")} marked` : wup.sel ? wup.sel.kb : "No update selected";
+    return;
+  }
+  const a = progs.sel, marked = markedApps();
+  $("#apps-unmark").classList.toggle("hidden", !marked.length);
   $("#apps-open").disabled = !a || !a.location;
-  $("#apps-uninstall").disabled = !a || !!a.blocked || running;
+  btn.textContent = marked.length ? `Uninstall ${marked.length} marked` : "Uninstall";
+  btn.disabled = running || (marked.length ? false : !a || !!a.blocked);
+  $("#apps-sel").textContent = marked.length ? `${plural(marked.length, "program")} marked, ${fmt(marked.reduce((s, x) => s + x.size, 0))}`
+    : a ? `${a.name}${a.version ? " " + a.version : ""}` : "No program selected";
 }
 bindList("apps", $("#apps-table tbody"), {
   focus: selectApp,
+  toggle(key, on) {
+    if (isUpdateKey(key)) { on ? wup.marked.add(key.slice(2)) : wup.marked.delete(key.slice(2)); return updateAppButtons(); }
+    on ? progs.marked.add(key) : progs.marked.delete(key);
+    updateAppButtons();
+  },
   open(key) { const a = progs.items.find(x => x.key === key); if (a?.location) api("reveal", { path: a.location }); },
   del(key) { selectApp(key); if (!$("#apps-uninstall").disabled) uninstallApp(); },
   menu(key) {
+    if (isUpdateKey(key)) {
+      return [
+        { label: "Uninstall update", fn: uninstallWinUpdate, disabled: !!wup.running },
+        { label: "Copy KB number", fn: () => copyText(key.slice(2)) },
+      ];
+    }
     const a = progs.items.find(x => x.key === key);
     return [
       { label: "Uninstall", fn: uninstallApp, disabled: !!a.blocked || progs.running },
@@ -1309,13 +1522,19 @@ bindList("apps", $("#apps-table tbody"), {
   },
 });
 $("#apps-filter").oninput = renderApps;
-$("#apps-kind").onchange = renderApps;
+$("#apps-kind").onchange = () => { $("#apps-table tbody").innerHTML = ""; selectApp(null); renderApps(); };
+$("#apps-unmark").onclick = () => {
+  if ($("#apps-kind").value === "updates") wup.marked.clear(); else progs.marked.clear();
+  renderApps(); updateAppButtons();
+};
 $("#apps-hide-shared").onchange = renderApps;
-$("#apps-refresh").onclick = refreshApps;
+$("#apps-refresh").onclick = () => $("#apps-kind").value === "updates" ? loadWinUpdates() : refreshApps();
 $("#apps-open").onclick = () => progs.sel?.location && api("reveal", { path: progs.sel.location });
 $("#apps-stop").onclick = () => api("apps/uninstall/stop", {});
 $("#apps-uninstall").onclick = uninstallApp;
 async function uninstallApp() {
+  if ($("#apps-kind").value === "updates") return uninstallWinUpdate();
+  if (markedApps().length) return uninstallMarked();
   const a = progs.sel;
   if (!a) return;
   const ok = await dialog({
@@ -1332,19 +1551,53 @@ async function uninstallApp() {
   updateAppButtons(true);
   if (!progs.polling) pollApps();
 }
+async function uninstallMarked() {
+  const list = markedApps();
+  const quiet = list.filter(a => a.quiet).length;
+  const shared = list.filter(a => a.shared_component).length;
+  const ok = await dialog({
+    title: `Uninstall ${plural(list.length, "program")}`,
+    body: `<p>They are uninstalled one after another:</p>
+      <ul>${list.map(a => `<li>${esc(a.name)}${a.size ? `, ${fmt(a.size)}` : ""}</li>`).join("")}</ul>
+      <label class="check"><input type="checkbox" id="un-quiet" ${quiet ? "" : "disabled"}>
+        Uninstall quietly where the program allows it (${num(quiet)} of ${num(list.length)})</label>
+      <p class="muted">Quietly: the uninstaller runs without asking questions. The others open their own window; follow its steps.
+        Windows may ask for administrator permission for each one. Leftovers are offered after each program is gone.</p>
+      ${shared ? `<p class="warn">${shared === 1 ? "One of them is a runtime or driver" : num(shared) + " of them are runtimes or drivers"}. Other programs may stop working without them.</p>` : ""}`,
+    ok: "Uninstall", danger: !!shared,
+  });
+  if (!ok) return;
+  const q = !!$("#un-quiet")?.checked;
+  try { await api("apps/uninstall/batch", { keys: list.map(a => a.key), quiet: q }); } catch (e) { return fail("Cannot uninstall", e); }
+  updateAppButtons(true);
+  if (!progs.polling) pollApps();
+}
 async function showUninstallResult(r) {
   loadSystem();
+  if (r.batch) {
+    progs.marked.clear();
+    renderApps();
+    const done = r.items.filter(i => i.removed);
+    status(`Uninstalled ${num(done.length)} of ${plural(r.items.length, "program")}`);
+    await message("Uninstall finished", `<p>${num(done.length)} of ${plural(r.items.length, "program")} uninstalled.</p>
+      <ul>${r.items.map(i => `<li>${esc(i.name)}: ${esc(i.message)}${i.leftovers?.length ? `, ${plural(i.leftovers.length, "leftover")}` : ""}</li>`).join("")}</ul>`);
+    for (const i of done) if (i.leftovers?.length) await offerLeftovers({ ...i, admin: r.admin }, true);
+    return;
+  }
   if (!r.removed) return message(`${r.name} was not uninstalled`, `<p>${esc(r.message)}</p>`);
   status(`Uninstalled ${r.name}`);
+  if (!(r.leftovers || []).length) return message("Uninstalled", `<p>${esc(r.name)} was uninstalled. Nothing was left behind.</p>`);
+  return offerLeftovers(r, false);
+}
+async function offerLeftovers(r, many) {
   const left = r.leftovers || [];
-  if (!left.length) return message("Uninstalled", `<p>${esc(r.name)} was uninstalled. Nothing was left behind.</p>`);
   const row = i => `<label title="${esc(i.path)}"><input type="checkbox" data-id="${i.id}" ${i.personal ? "" : "checked"}>
       <span><b>${esc(i.where)}</b> <span class="mono">${esc(i.path)}</span>
       ${i.kind === "folder" ? `<span class="muted">${fmt(i.size)}</span>` : ""}
       ${i.personal ? '<span class="warn-text">saved games</span>' : ""}
       ${i.admin && !r.admin ? '<span class="muted">administrator</span>' : ""}</span></label>`;
   const ok = await dialog({
-    title: "Uninstalled",
+    title: many ? `Leftovers of ${r.name}` : "Uninstalled",
     body: `<p>${esc(r.name)} was uninstalled. It left these behind:</p>
       <div class="choices leftovers">${left.map(row).join("")}</div>
       <p class="muted">Folders go to the Recycle Bin. Registry keys are saved to a .reg file first; double-click it to restore.</p>`,
@@ -1504,6 +1757,7 @@ function updateDupeSel() {
   $("#dupe-remove").disabled = !dupes.selected.size;
 }
 bindList("dupes", $("#dupe-table tbody"), {
+  noAll: true,  // every copy can't be marked: one per group is kept
   toggle(path, on, cb) {
     if (on) {
       const g = dupeGroupOf(path);
@@ -1819,14 +2073,19 @@ async function pollVdisks() {
 }
 
 // ================================================================== activity log
-const ACTIONS = { registry_removed: "Registry key", winsxs_cleanup: "Update cleanup", startup: "Startup", scheduled_clean: "Scheduled clean", system_setting: "Setting", uninstall: "Uninstall", clean: "Clean", recycle: "Recycle Bin", project_clean: "Delete folder", compact: "Compact disk", tool: "Start tool" };
+const ACTIONS = {
+  software: "Software", driver_update: "Driver update", driver_removed: "Driver removed", driver_backup: "Driver backup",
+  driver_restore: "Driver restore", device_removed: "Device removed", device_fix: "Device", repair: "Repair",
+  update_removed: "Update removed", shred: "Shred", end_task: "End program", free_ram: "Free up RAM", monitor_autostart: "Monitor at startup", shortcut: "Shortcut", empty_folders: "Empty folders",
+  registry_removed: "Registry key", winsxs_cleanup: "Update cleanup", startup: "Startup", scheduled_clean: "Scheduled clean", system_setting: "Setting", uninstall: "Uninstall", clean: "Clean", recycle: "Recycle Bin", project_clean: "Delete folder", compact: "Compact disk", tool: "Start tool" };
 async function loadLog() {
   let log;
   try { log = await api("log"); } catch (e) { return fail("Cannot read the activity log", e); }
   const tb = $("#log-table tbody");
   if (!log.length) return placeholder(tb, 5, "No changes made yet.");
   tb.innerHTML = log.map(e => {
-    const notes = [e.failed ? `${plural(e.failed, "file")} skipped` : "", e.ok === false ? "Failed" : "", e.started === false ? "Not started" : ""].filter(Boolean).join(", ");
+    const notes = [e.failed ? `${plural(e.failed, "file")} skipped` : "", e.ok === false ? "Failed" : "", e.started === false ? "Not started" : "",
+      e.on === true ? "On" : e.on === false ? "Off" : "", e.refused ? `${num(e.refused)} not allowed` : ""].filter(Boolean).join(", ");
     return `<tr><td class="num">${esc(e.time)}</td><td>${esc(ACTIONS[e.action] || e.action)}</td>
       <td class="ellipsis" title="${esc(e.path || "")}">${esc(e.name || e.path || e.tool || "")}</td>
       <td class="num">${e.freed !== undefined ? fmt(e.freed) : ""}</td><td class="muted">${esc(notes)}</td></tr>`;
@@ -1834,7 +2093,12 @@ async function loadLog() {
 }
 
 // ================================================================== start
-setInterval(() => api("ping").catch(() => status("Clearspace is not running", "err")), 5000);
+// Check in now and every 5 s; say bye when the window closes, so Clearspace quits at once.
+const PAGE_ID = Math.random().toString(36).slice(2);
+const ping = () => api("ping?page=" + PAGE_ID).catch(() => status("Clearspace is not running", "err"));
+ping();
+setInterval(ping, 5000);
+addEventListener("pagehide", () => fetch("/api/bye?page=" + PAGE_ID, { headers: { "X-Token": TOKEN }, keepalive: true }));
 loadSystem().catch(e => fail("Cannot reach Clearspace", e));
 loadJunk();
 loadSchedule();

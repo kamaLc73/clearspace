@@ -31,6 +31,11 @@ first three parts once, then jump to the section you need.
 | **Service** | A program that runs in the background, without a window, often from the moment Windows starts. |
 | **Scheduled task** | A program Windows runs automatically at a given time or event, for example when you sign in. |
 | **Virtual disk (.vhdx)** | A single big file that acts like a whole disk for another system, for example Linux in WSL. |
+| **Driver** | The small program that lets Windows talk to a piece of hardware (graphics card, Wi-Fi, sound, touchpad). |
+| **Firmware (BIOS)** | The program stored inside the PC or a device itself. Updating it is rare and must not be interrupted. |
+| **winget** | Windows' package manager: it knows where to download the official installer of thousands of programs. |
+| **Runtime** | Shared parts many programs and games need to run, like Visual C++, DirectX or .NET. |
+| **Restore point** | A snapshot of Windows' system files, drivers and settings you can go back to. Your documents are not affected. |
 
 ---
 
@@ -38,13 +43,16 @@ first three parts once, then jump to the section you need.
 
 **Menu bar (top)**
 - **File**: *Restart as administrator* (opens Clearspace again with administrator rights), *Exit*.
-- **View**: dark or light theme.
+  Clearspace asks for administrator rights each time it opens (Windows shows a Yes/No question). Choose
+  *No* and it still works, as a standard user, without the parts that need administrator.
+- **View**: dark or light theme, and the *Performance monitor* (see below).
 - **Tools**: shortcuts to Windows' own tools (Disk Cleanup, Storage Sense, Installed apps, DISM).
 - **Help**: *About Clearspace*.
 
-**Left side**: the sections, in four groups:
+**Left side**: the sections, in five groups:
 - **Analyze**: see where your space goes.
 - **Clean**: free space.
+- **Maintain**: keep programs, drivers and Windows up to date and working.
 - **Speed up**: make Windows start faster.
 - **Records**: the history of what Clearspace changed.
 
@@ -53,11 +61,19 @@ whether Clearspace runs as *Standard user* or *Administrator*.
 
 **Details panel**: in most sections, clicking a row shows an explanation under the list.
 
+**Several at once**: every list with checkboxes lets you act on many rows together. Tick the box in the
+header to mark every row, click one box then **Shift+click** another to mark all rows between them, or
+press **Ctrl+A** (again to unmark). The button at the bottom then says what it will do, for example
+*Move 3 marked to Recycle Bin*, and **Unmark all** clears the marks. In Disk usage the marks are kept
+while you move between folders and tabs.
+
 **Keyboard**
 | Key | Does |
 |---|---|
 | Up / Down arrows | Move in a list |
 | Space | Mark or unmark the row |
+| Ctrl+A | Mark every row (press again to unmark) |
+| Shift+click a checkbox | Mark every row from the last checkbox clicked |
 | Enter | Open the item (folder, or location in Explorer) |
 | Backspace | Go up one folder (Disk usage) |
 | F5 | Refresh the current section |
@@ -122,7 +138,13 @@ are the biggest folders.
    - **File types**: which kinds of files (videos, archives, programs...) take the space.
    - **Changes**: compares two scans and shows which folders grew or shrank. Useful for "my disk was
      full again in a week, what grew?". It needs at least two scans of the same place.
+   - **Search**: finds folders and big files of the scan by name, for example `*.iso` or `backup`.
 4. Select a file or folder, then **Show in Explorer** or **Move to Recycle Bin**.
+5. **Export CSV** saves the whole scan as a spreadsheet file in your Downloads folder.
+
+**Shred**: right-click a file or folder, **Shred (delete for good)**. Its content is overwritten with
+random data before it is deleted, so no recovery program can bring it back. It does not go to the Recycle
+Bin: there is no undo. On an SSD, the drive itself may keep old copies out of reach of any program.
 
 **Safe?** It only shows. Removing here is your decision; Windows and program folders are protected.
 
@@ -208,6 +230,12 @@ it.
    open behind Clearspace, check the taskbar).
 3. When it's done, Clearspace lists what the program left behind (its folders and settings) and lets
    you pick what to remove. Folders go to the Recycle Bin; settings are saved to a backup file first.
+4. Several at once: tick their boxes, press **Uninstall N marked**. Tick **Uninstall quietly** to skip
+   the uninstallers' questions where the program allows it. Leftovers are offered for each one after.
+
+**Windows updates**: choose **Show > Windows updates** to list the updates Windows installed. Remove one
+only if it caused a problem (Windows Update may install it again). Big monthly updates often can't be
+removed this way; Settings > Windows Update > Update history > Uninstall updates can.
 
 **Last used** comes from Windows' own records. "No record" means Windows never noted a start, not that
 you never used it. Running as administrator gives more records.
@@ -236,6 +264,50 @@ is at least 1 MB.
 **Safe?** Mostly, but check:
 - **Personal** rating means it looks like saved games. Keep it if you may play again.
 - A folder with a database may hold your own work (projects, notes). The details panel says so.
+
+---
+
+### Broken shortcuts
+*Clean > Broken shortcuts*
+
+**Shows**: shortcuts on the desktop, in the Start menu, on the taskbar and in *Send to* that open a
+program or file that no longer exists, and empty folders in the Start menu.
+
+**Why it builds up**: uninstallers often forget their shortcuts, and moving a program breaks them.
+
+**How to use it**: press **Search**, mark the ones you don't need, press **Move to Recycle Bin**.
+Shortcuts to network places and to drives that are not plugged in are never listed. Shortcuts for all
+users need administrator rights.
+
+**Safe?** Yes: they open nothing, and they go to the Recycle Bin.
+
+---
+
+### Empty folders
+*Clean > Empty folders*
+
+**Shows**: folders with no files in them or in any folder below, in the folder you choose.
+
+**How to use it**: choose a folder (your user folder by default), press **Search**, mark folders, press
+**Move to Recycle Bin**.
+
+**Safe?** Mostly. Hidden and system folders, Windows and program folders, your main folders, tool folders
+starting with a dot, code repositories and folders changed in the last 7 days are never listed. A few
+programs expect an empty folder to exist; restore it from the Recycle Bin if one complains.
+
+---
+
+### Registry problems
+*Clean > Registry problems*
+
+**Shows**: registry entries that point to a program that is gone: programs still listed in Settings >
+Apps although they were removed, names you can type in Win+R, and *Open with* entries.
+
+**How to use it**: press **Search**, mark entries, press **Remove marked**.
+
+**Safe?** Yes. Only entries whose program file is certainly missing are listed, and each one is saved to
+a `.reg` backup file first. Clearspace doesn't do "deep registry cleaning": it frees no space, makes no
+PC faster and can break programs.
 
 ---
 
@@ -320,6 +392,73 @@ prompt. Clearspace shuts WSL down, compacts each disk and shows how much was fre
 
 ---
 
+### Software updates
+*Maintain > Software updates*
+
+**Shows**: programs with a newer version, found by winget, and the game components and runtimes
+(Visual C++, DirectX, XNA, OpenAL, .NET) with whether each is installed.
+
+**Why it matters**: updates fix security holes and bugs. Many games refuse to start without a runtime.
+
+**How to use it**
+1. **Check for updates** (done for you when you open it).
+2. Mark the programs, press **Install marked**. Each is updated with its own official installer, one
+   after another, without questions. Close the programs first.
+3. **Show > Game components and runtimes** lists the runtimes; mark the missing ones to install them.
+4. Right-click an update, **Ignore**, to stop seeing it.
+
+**Safe?** Yes: the installers come from each program's official download address. Programs installed for
+all users ask for administrator permission.
+
+---
+
+### Drivers
+*Maintain > Drivers*
+
+**Shows**, in tabs:
+- **Updates**: driver updates Windows Update has for your devices (the same ones Settings > Windows
+  Update > Optional updates offers). Firmware (BIOS) updates are marked.
+- **Problems**: devices Windows reports a problem with, what the problem means, and buttons to turn the
+  device on, restart it, or scan for hardware changes.
+- **Driver store**: drivers saved on your PC. An *old version* has a newer version of the same driver
+  next to it and no device using it, so it can be removed. **Back up drivers** copies them to a folder;
+  **Restore a backup** installs them again (for example after reinstalling Windows).
+- **Not connected**: devices you plugged in before (USB drives, phones, monitors). Removing one only
+  removes its entry; Windows sets it up again when you plug it in.
+- **This PC**: processor, memory, graphics, disks, network and battery.
+
+**Safe?** Yes. Drivers come only from Windows Update, tested for your PC. Before a firmware update, plug
+in the laptop and don't turn it off. Making a restore point first (Repair Windows) gives you a way back.
+
+---
+
+### Repair Windows
+*Maintain > Repair Windows*
+
+**Shows**: Windows' own repair tools, your antivirus and firewall status, power plans and restore points.
+
+**When Windows misbehaves**: run **Repair the Windows image (DISM)**, then **Check system files (SFC)**.
+**Check the disk for errors** looks at the drive's file system. **Reset the network settings** fixes a
+broken connection (restart afterwards). **Restart Windows audio** helps when sound stops.
+
+**Safe?** Yes, they are Microsoft's tools. **Remove plan** only removes power plans programs added
+(Windows' own plans are kept). Game Mode is on by default; its button opens Windows' settings.
+
+---
+
+### Browser extensions
+*Maintain > Browser extensions*
+
+**Shows**: the extensions of every browser profile, where they came from and whether they are on.
+
+**How to use it**: select one and press **Open in browser** to remove or turn it off on the browser's own
+page. An extension marked **Policy** was forced on by a program: **Remove policy** first (it is saved to a
+`.reg` file), then remove the extension in the browser.
+
+**Safe?** Yes. Clearspace changes nothing in your browsers itself.
+
+---
+
 ### Startup programs
 *Speed up > Startup programs*
 
@@ -334,6 +473,7 @@ is free.
 1. Sort by **Startup delay** or **Memory now** to find the heavy ones.
 2. Select one, press **Turn off**. It stays installed and you can still open it yourself; it just stops
    starting by itself. **Turn on** restores it.
+   Several at once: tick their boxes, press **Turn off N marked** (or **Turn on N marked** when all are off).
 3. Filters: **Show** (on / off) and type (programs, scheduled tasks, services).
 
 **Services**: turning one off sets it to *Manual*: it starts only when a program needs it, instead of
@@ -341,6 +481,32 @@ with Windows. If a device or program stops working, turn it on again.
 
 **Safe?** Yes, everything can be turned back on. Keep on: antivirus, drivers for your touchpad, audio or
 graphics, and sync tools you rely on (OneDrive, Dropbox).
+
+---
+
+### Performance monitor
+*View > Performance monitor*
+
+**Shows**: a small bar on your desktop with how much memory (RAM), processor (CPU), disk and network your
+PC is using right now. Above 80 % a number turns amber, above 90 % red.
+
+**How to use it**
+- It sits on the desktop, under your windows. Right-click it and tick **Keep on top of windows** to see
+  it over games and programs too.
+- Drag it where you want it; near a screen edge it sticks to it.
+- Click it (or the arrow) to open the details: the programs using the most memory and processor, and
+  disk and network speed. Point at a program and press its **x** to end it, after a question. Work not
+  saved in it is lost.
+- The lightning button on the left is **Free up RAM**.
+- Right-click it for **Open Clearspace**, **Start with Windows** and **Close the monitor**.
+
+It keeps running when you close Clearspace, and clicking it never takes the keyboard from your game or
+program. Windows' own programs and Clearspace can't be ended from it.
+
+**Free up RAM** asks Windows to take back the memory programs hold but aren't using right now, so the
+RAM number drops. A program takes back what it needs the next time you use it, which can make switching
+to it a little slower once. The program in front (your game) is left alone, and Windows' file cache is
+not touched. A high RAM number is normal: Windows uses free memory to make things faster.
 
 ---
 
@@ -378,6 +544,12 @@ what you did, or to find something to restore.
 | Cleaned caches | Nothing to do: programs rebuild them. |
 | Cleaned browser cookies or history | Can't be undone (history goes to the Recycle Bin when possible). |
 | Uninstalled a program | Install it again. |
+| Shredded a file | Can't be undone. |
+| Installed a driver | Device Manager > the device > Properties > Driver > *Roll Back Driver*, or go back to a restore point. |
+| Removed an old driver version or a device entry | Restore a driver backup; a device comes back when you plug it in. |
+| Reset the network settings | Set fixed IP or DNS settings again if you had any. |
+| Removed a Windows update | Install it again from Windows Update. |
+| Ended a program from the performance monitor | Start it again. Unsaved work in it can't be brought back. |
 
 ---
 

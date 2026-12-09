@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -22,7 +23,8 @@ ICON = os.path.join(HERE, "clearspace.ico")
 BUILT_EXE = os.path.join(BUILD, "dist", "Clearspace.exe")
 INSTALL_DIR = os.path.join(os.environ["LOCALAPPDATA"], "Programs", "Clearspace")
 sys.path.insert(0, ROOT)
-import selfinstall  # noqa: E402 - needs ROOT on the path
+import monitor  # noqa: E402 - needs ROOT on the path
+import selfinstall  # noqa: E402
 
 
 def build():
@@ -42,10 +44,17 @@ def build():
 def install():
     os.makedirs(INSTALL_DIR, exist_ok=True)
     target = os.path.join(INSTALL_DIR, "Clearspace.exe")
-    try:
-        shutil.copy2(BUILT_EXE, target)
-    except PermissionError:
-        sys.exit("Clearspace is running. Close it and run this again.")
+    had_monitor = monitor.running()
+    if had_monitor:
+        monitor.stop()  # it runs from the file being replaced; started again below
+    for attempt in range(10):  # a monitor that just closed lets go of the file a moment later
+        try:
+            shutil.copy2(BUILT_EXE, target)
+            break
+        except PermissionError:
+            if attempt == 9:
+                sys.exit("Clearspace is running. Close it and run this again.")
+            time.sleep(0.5)
     # The shortcut takes its icon from a file named after the icon's content. Windows caches icons
     # by path, so a new name makes the Desktop show a changed icon at once.
     with open(ICON, "rb") as f:
@@ -64,6 +73,8 @@ def install():
     for lnk in links:
         print(f"Shortcut {lnk}")
     print("Listed in Settings > Apps > Installed apps")
+    if had_monitor and monitor.start([target, "--monitor"]):
+        print("Performance monitor started again")
 
 
 if __name__ == "__main__":

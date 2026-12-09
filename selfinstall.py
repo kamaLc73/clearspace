@@ -136,15 +136,26 @@ def uninstall(exe, quiet=False, remove_data=False, key_name=APP_KEY, dirs=None, 
             _box("This copy of Clearspace is not the installed one, so there is nothing to uninstall.\n\n"
                  f"{exe}", 0x40)
         return 1, ["not installed here"]
+    import monitor
+    # The performance monitor is a running copy too: close it, and show it again if we stop here.
+    had_monitor = monitor.running() and monitor.stop()
+    for _ in range(10 if had_monitor else 0):  # its launcher process ends a moment after it
+        if not _others_running(exe):
+            break
+        time.sleep(0.3)
     if _others_running(exe):
+        if had_monitor:
+            monitor.start([exe, "--monitor"])
         if not quiet:
             _box("Clearspace is open. Close it (File > Exit) and try again.", 0x30)
         return 2, ["running"]
     if not quiet:
         manual = list(startup._our_services()) if _same(os.path.dirname(startup.SERVICES_FILE), data_dir) else []
         note = (f"\n\nServices you set to Manual in Clearspace stay that way: {', '.join(manual)}." if manual else "")
-        if _box("Uninstall Clearspace?\n\nThis removes the app, its shortcuts and its scheduled cleaning. "
-                "Nothing it cleaned or changed is undone." + note, 0x01 | 0x20) != 1:
+        if _box("Uninstall Clearspace?\n\nThis removes the app, its shortcuts, its scheduled cleaning and its "
+                "performance monitor. Nothing it cleaned or changed is undone." + note, 0x01 | 0x20) != 1:
+            if had_monitor:
+                monitor.start([exe, "--monitor"])
             return 3, ["cancelled"]
         remove_data = _box("Also delete Clearspace's own data?\n\nActivity log, scan history, duplicate search cache "
                            f"and registry backups in:\n{data_dir}\n\nChoose No to keep them.", 0x04 | 0x20 | 0x100) == 6
@@ -154,6 +165,12 @@ def uninstall(exe, quiet=False, remove_data=False, key_name=APP_KEY, dirs=None, 
     if st.get("exe") and _same(st["exe"], exe):
         schedule._schtasks("/Delete", "/TN", task, "/F")
         done.append(f"task {task}")
+    # the performance monitor starting with Windows
+    try:
+        if monitor.remove_autostart(exe):
+            done.append(f"startup {monitor.RUN_VALUE}")
+    except OSError:
+        pass
     # shortcuts pointing at this exe
     try:
         targets = json.loads(_ps(PS_TARGETS, {"CS_DIRS": json.dumps(dirs or shortcut_dirs())}) or "{}")

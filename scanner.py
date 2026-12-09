@@ -7,9 +7,12 @@ and keeps the largest files and per-extension totals.
 Whole NTFS drives scanned as administrator use the fast path in mft.py (reads the
 Master File Table directly, like WizTree); anything else falls back to the folder walk.
 """
+import csv
+import fnmatch
 import heapq
 import os
 import queue
+import re
 import threading
 import time
 
@@ -150,6 +153,44 @@ class Scanner:
     def largest_files(self, limit=100):
         return [{"path": p, "name": os.path.basename(p), "size": s, "mtime": m}
                 for s, p, m in sorted(self.largest, reverse=True)[:limit]]
+
+    def search(self, query, limit=500):
+        """Folders, and the files the scan kept (the largest of each folder), whose name matches.
+        A query with * or ? is a wildcard pattern; anything else matches part of the name."""
+        q = (query or "").strip().lower()
+        if not q or not self.root:
+            return {"items": [], "more": False}
+        pattern = q if any(c in q for c in "*?") else f"*{q}*"
+        out = []
+        for node in list(self.index.values()):
+            if node is not self.root and fnmatch.fnmatchcase(node.name.lower(), pattern):
+                out.append({"type": "dir", "name": node.name, "path": node.path, "size": node.size,
+                            "files": node.files, "mtime": node.mtime})
+            for size, name, mtime in node.top_files:
+                if fnmatch.fnmatchcase(name.lower(), pattern):
+                    out.append({"type": "file", "name": name, "path": os.path.join(node.path, name), "size": size,
+                                "files": 1, "mtime": mtime})
+        out.sort(key=lambda i: i["size"], reverse=True)
+        return {"items": out[:limit], "more": len(out) > limit, "total": len(out)}
+
+    def export_csv(self, dest_dir):
+        """Write every folder of the scan, and the files it kept, to a CSV file. Returns its path."""
+        if not self.root or self.state != "done":
+            raise ValueError("Finish a scan first.")
+        os.makedirs(dest_dir, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H%M")
+        label = re.sub(r"[^\w-]+", "_", self.root.path.rstrip("\\/")).strip("_") or "scan"
+        path = os.path.join(dest_dir, f"Clearspace disk usage {label} {stamp}.csv")
+        with open(path, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["Path", "Type", "Size (bytes)", "Files", "Folders", "Modified"])
+            for node in sorted(self.index.values(), key=lambda n: n.path.lower()):
+                w.writerow([node.path, "Folder", node.size, node.files, node.dirs,
+                            time.strftime("%Y-%m-%d %H:%M", time.localtime(node.mtime)) if node.mtime else ""])
+                for size, name, mtime in node.top_files:
+                    w.writerow([os.path.join(node.path, name), "File", size, "", "",
+                                time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime)) if mtime else ""])
+        return path
 
     def file_types(self):
         out = [{"group": g, "size": v[0], "count": v[1]} for g, v in self.ext_totals.items()]

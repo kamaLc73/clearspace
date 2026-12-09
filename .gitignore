@@ -16,3 +16,8 @@ startup_services.json
 dupes_cache.db
 *.sqlite
 *.db
+
+# Command output while jobs run
+work/
+ignored_updates.json
+monitor.json

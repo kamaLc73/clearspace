@@ -36,7 +36,10 @@ UA_EXE, UA_LNK = "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", "{F4E57C4B-2036-45F0-
 NO_WINDOW = 0x08000000
 
 # Shared pieces other software depends on: listed, with a warning before uninstalling.
-SHARED_RE = re.compile(r"redistributable|runtime|\.net\b|directx|visual c\+\+|\bdriver\b|pilote|\bsdk\b|"
+# "driver", but not driver updater programs such as Driver Booster
+SHARED_RE = re.compile(r"redistributable|runtime|\.net\b|directx|visual c\+\+|"
+                       r"\bdrivers?\b(?!\s*&?\s*(booster|easy|updater|genius|talent|max|magician|reviver|support|identifier|fix|installer))|"
+                       r"pilote|\bsdk\b|"
                        r"physx|openal|xna framework|webview2|update health|framework", re.I)
 PART_OF_WINDOWS = re.compile(r"^microsoft edge( webview2 runtime)?$", re.I)
 NOT_A_START = re.compile(r"^(unins\d*|uninst.*|uninstall.*|.*setup.*|update|.*installer.*|.*crash.*|"
@@ -166,6 +169,7 @@ def read_programs():
                     "reported": int(est) * 1024 if isinstance(est, int) and est > 0 else 0,
                     "installed": _install_date(vals, mtime),
                     "uninstall": str(vals["UninstallString"]), "machine": tag != "HKCU",
+                    "quiet": str(vals.get("QuietUninstallString") or ""),
                     "shared_component": bool(SHARED_RE.search(name)),
                     "blocked": "Part of Windows" if PART_OF_WINDOWS.match(name)
                                else "This is Clearspace: close it, then uninstall it from Settings > Apps"
@@ -344,7 +348,7 @@ class Inventory:
                 "name": start_names.get(s["family"].lower()) or s["name"], "publisher": _publisher_name(s.get("publisher")),
                 "version": s.get("version", ""), "location": loc, "loc_src": "package" if loc else "",
                 "reported": 0, "installed": os.path.getctime(loc) if loc and os.path.isdir(loc) else 0,
-                "uninstall": f"Remove-AppxPackage -Package {s['full']}", "machine": False,
+                "uninstall": f"Remove-AppxPackage -Package {s['full']}", "machine": False, "quiet": "",
                 "shared_component": False, "blocked": "",
             })
         items = programs + store
@@ -450,6 +454,7 @@ class Uninstaller:
     def __init__(self, inventory):
         self.inv = inventory
         self.state, self.stage, self.result, self.app = "idle", "", None, None
+        self.results = {}  # key -> result of each program of the last run, for removing leftovers
         self.seen = False  # the UI has shown the result: it must not pop up again on the next poll
         self._stop = False
         self.lock = threading.Lock()
@@ -459,17 +464,28 @@ class Uninstaller:
                 "app": self.app and {"key": self.app["key"], "name": self.app["name"]}}
 
     def start(self, key):
+        self.start_batch([key], False)
+
+    def start_batch(self, keys, quiet):
+        """Uninstall programs one after another. quiet: use the uninstaller's own silent mode where
+        the program offers one (its QuietUninstallString, or Windows Installer's basic UI)."""
         with self.lock:
             if self.state == "running":
                 raise RuntimeError("Another uninstall is running")
-            a = self.inv.find(key)
-            if not a:
-                raise ValueError("Not in the current list. Refresh and try again.")
-            if a["blocked"]:
-                raise ValueError(a["blocked"])
-            self.state, self.app, self.result, self._stop, self.seen = "running", a, None, False, False
+            apps = []
+            for key in dict.fromkeys(keys):
+                a = self.inv.find(key)
+                if not a:
+                    raise ValueError("Not in the current list. Refresh and try again.")
+                if a["blocked"]:
+                    raise ValueError(f"{a['name']}: {a['blocked']}")
+                apps.append(a)
+            if not apps:
+                raise ValueError("Choose a program first.")
+            self.state, self.app, self.result, self._stop, self.seen = "running", apps[0], None, False, False
+            self.results = {}
             self.stage = "Starting the uninstaller"
-        threading.Thread(target=self._run, args=(a,), daemon=True).start()
+        threading.Thread(target=self._run_batch, args=(apps, bool(quiet)), daemon=True).start()
 
     def mark_seen(self):
         self.seen = True
@@ -477,26 +493,54 @@ class Uninstaller:
     def stop_waiting(self):
         self._stop = True
 
-    def _run(self, a):
+    def _run_batch(self, apps, quiet):
+        done = []
+        for n, a in enumerate(apps):
+            if self._stop:
+                done.append({"key": a["key"], "name": a["name"], "removed": False, "leftovers": [],
+                             "message": "Not started: you pressed Stop."})
+                continue
+            self.app = a
+            prefix = f"{n + 1} of {len(apps)}: " if len(apps) > 1 else ""
+            done.append(self._one(a, quiet, prefix))
+        self.results = {r["key"]: r for r in done}
+        self.result = done[0] if len(done) == 1 else {"batch": True, "items": done, "admin": winapi.is_admin()}
+        self.stage, self.state = "", "done"
+
+    def _one(self, a, quiet, prefix):
         try:
-            removed, msg = self._uninstall_store(a) if a["kind"] == "store" else self._uninstall_program(a)
+            self.stage = prefix + f"Starting the {a['name']} uninstaller"
+            removed, msg = self._uninstall_store(a) if a["kind"] == "store" else self._uninstall_program(a, quiet, prefix)
             found = []
             if removed and a["kind"] == "program":
-                self.stage = "Looking for leftovers"
+                self.stage = prefix + f"Looking for leftovers of {a['name']}"
                 import leftovers  # not at the top: leftovers imports this module
                 found = leftovers.after_uninstall(a, self._remaining(a))
-            self.result = {"key": a["key"], "name": a["name"], "removed": removed, "message": msg,
-                           "leftovers": found, "admin": winapi.is_admin()}
+            result = {"key": a["key"], "name": a["name"], "removed": removed, "message": msg,
+                      "leftovers": found, "admin": winapi.is_admin()}
             cleaner.log_action("uninstall", name=a["name"], path=a["location"], freed=a["size"] if removed else 0,
                                ok=removed)
             if removed:
                 self.inv.items = [x for x in self.inv.items if x is not a]
+            return result
         except Exception as e:  # noqa: BLE001
-            self.result = {"key": a["key"], "name": a["name"], "removed": False, "message": f"Error: {e}", "leftovers": []}
-        self.stage, self.state = "", "done"
+            return {"key": a["key"], "name": a["name"], "removed": False, "message": f"Error: {e}", "leftovers": []}
 
-    def _uninstall_program(self, a):
+    @staticmethod
+    def quiet_command(a):
+        """The silent uninstall command for a program, or '' if it has none."""
+        if a.get("quiet"):
+            return a["quiet"]
+        if "msiexec" not in a["uninstall"].lower():  # cheap test first: the list asks this for every program
+            return ""
         exe, args = split_command(a["uninstall"])
+        if os.path.basename(exe).lower() == "msiexec.exe" and re.search(r"/[IX]\s*\{", args, re.I):
+            return a["uninstall"] + " /qb"  # Windows Installer with a progress bar and no questions
+        return ""
+
+    def _uninstall_program(self, a, quiet=False, prefix=""):
+        command = (quiet and self.quiet_command(a)) or a["uninstall"]
+        exe, args = split_command(command)
         if os.path.basename(exe).lower() == "msiexec.exe":
             args = re.sub(r"/I\s*(\{)", r"/X\1", args, flags=re.I)  # some entries say "install" (repair)
         verb = "runas" if a["machine"] else "open"
@@ -505,12 +549,14 @@ class Uninstaller:
             return False, "Windows permission was declined"
         if proc is None and winapi.last_start_error():
             return False, f"The uninstaller could not be started (error {winapi.last_start_error()})"
-        self.stage = f"Waiting for the {a['name']} uninstaller. Its window may be behind this one."
+        self.stage = prefix + f"Waiting for the {a['name']} uninstaller. Its window may be behind this one."
+        began = time.time()
         while proc is not None and proc.poll(500) is None:
             if self._stop:
                 return False, "Stopped waiting. Refresh the list to see if it was removed."
         # Many uninstallers hand over to a copy of themselves and exit at once: wait for the entry to go.
-        deadline = time.time() + 15 * 60
+        # One that ran for a while and closed was finished or cancelled: wait only for the registry.
+        deadline = time.time() + (15 * 60 if time.time() - began < 10 else 90)
         while time.time() < deadline:
             if not _key_exists(a["key"]):
                 return True, "Uninstalled"
@@ -533,8 +579,8 @@ class Uninstaller:
     def remove_leftovers(self, key, ids):
         """Move the picked leftover folders to the Recycle Bin and remove the picked registry keys."""
         import leftovers  # not at the top: leftovers imports this module
-        r = self.result
-        if not r or r["key"] != key or not r.get("leftovers"):
+        r = self.results.get(key)
+        if not r or not r.get("leftovers"):
             raise ValueError("No leftovers recorded for this program")
         picked = [x for x in r["leftovers"] if x["id"] in set(ids)]
         ctx = leftovers.Context(programs=self._remaining({"key": key}))

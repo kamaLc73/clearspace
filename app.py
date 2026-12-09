@@ -26,9 +26,17 @@ from urllib.parse import parse_qs, urlparse
 
 import browsers
 import cleaner
+import drivers
+import extensions
+import extras
 import history
 import leftovers
+import monitor
+import regscan
+import repair
 import schedule
+import shortcuts
+import software
 import startup
 import sysfiles
 import winapi
@@ -40,9 +48,14 @@ from scanner import Scanner
 from stale import StaleFinder
 from vdisks import Compactor
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 WEB = os.path.join(cleaner.BUNDLE, "web")
 last_ping = [time.time()]
+# Open windows: page id -> last check-in. A page says "bye" when its window closes, so Clearspace can
+# quit at once instead of waiting for the check-ins to stop.
+pages = {}
+pages_lock = threading.Lock()
+said_bye = [0.0]
 TOKEN = secrets.token_urlsafe(24)  # blocks other websites from calling this local API
 scanner = Scanner()
 scanner.on_done = history.save
@@ -54,6 +67,13 @@ compactor = Compactor()
 inventory = Inventory()
 uninstaller = Uninstaller(inventory)
 junk_cache = {"data": None, "running": False}
+programs_sw = software.Software()
+devices = drivers.Drivers()
+fixer = repair.Repair()
+empty_folders = shortcuts.EmptyFolderFinder()
+shortcut_cache = {"items": []}
+update_remover = extras.UpdateRemover()
+shredder = extras.Shredder()
 junk_lock = threading.Lock()
 
 SYSTEM_TOOLS = {
@@ -62,6 +82,95 @@ SYSTEM_TOOLS = {
     "component_cleanup": ("cmd.exe", "/k dism /Online /Cleanup-Image /StartComponentCleanup", True, "Clean WinSxS"),
     "storage_sense": ("ms-settings:storagesense", "", False, "Storage Sense settings"),
     "apps_settings": ("ms-settings:appsfeatures", "", False, "Installed apps"),
+    "device_manager": ("devmgmt.msc", "", False, "Device Manager"),
+    "windows_security": ("windowsdefender:", "", False, "Windows Security"),
+    "game_mode": ("ms-settings:gaming-gamemode", "", False, "Game Mode settings"),
+    "power_settings": ("ms-settings:powersleep", "", False, "Power settings"),
+    "troubleshoot": ("ms-settings:troubleshoot", "", False, "Troubleshooters"),
+    "update_history": ("ms-settings:windowsupdate-history", "", False, "Update history"),
+    "optional_updates": ("ms-settings:windowsupdate-optionalupdates", "", False, "Optional updates"),
+    "system_restore": ("rstrui.exe", "", False, "System Restore"),
+    "system_protection": ("SystemPropertiesProtection.exe", "", False, "System Protection"),
+}
+
+
+def shortcuts_scan():
+    data = shortcuts.broken_shortcuts()
+    shortcut_cache["items"] = data["items"]
+    return data
+
+
+GET_ROUTES = {  # route -> function(query) for the maintenance views
+    "software": lambda q: programs_sw.status(),
+    "drivers": lambda q: devices.status(),
+    "drivers/problems": lambda q: devices.problems(),
+    "drivers/store": lambda q: devices.store(),
+    "drivers/sysinfo": lambda q: devices.sysinfo(),
+    "repair": lambda q: fixer.status(),
+    "repair/security": lambda q: fixer.security(),
+    "shortcuts": lambda q: shortcuts_scan(),
+    "empty/status": lambda q: empty_folders.status(),
+    "empty/results": lambda q: empty_folders.results(),
+    "regscan": lambda q: regscan.scan(),
+    "extensions": lambda q: extensions.scan(),
+    "apps/updates": lambda q: {"items": extras.installed_updates(), "admin": winapi.is_admin()},
+    "apps/updates/status": lambda q: update_remover.job.status(),
+    "shred/status": lambda q: shredder.job.status(),
+    "usage/search": lambda q: scanner.search(q.get("q", "")),
+    "monitor": lambda q: monitor.status(),
+}
+
+
+def _ok(fn):
+    def run(b):
+        fn(b)
+        return {"ok": True}
+    return run
+
+
+def _download_dir():
+    d = os.path.join(os.path.expanduser("~"), "Downloads")
+    return d if os.path.isdir(d) else os.path.expanduser("~")
+
+
+def _export_usage(b):
+    path = scanner.export_csv(_download_dir())
+    winapi.reveal_in_explorer(path)
+    return {"path": path}
+
+
+POST_ROUTES = {  # route -> function(body)
+    "software/check": _ok(lambda b: programs_sw.check()),
+    "software/install": _ok(lambda b: programs_sw.install(list(b["ids"]))),
+    "software/stop": _ok(lambda b: setattr(programs_sw, "stop", True)),
+    "software/ignore": _ok(lambda b: programs_sw.set_ignored(str(b["id"]), bool(b["ignore"]))),
+    "drivers/search": _ok(lambda b: devices.search()),
+    "drivers/install": _ok(lambda b: devices.install(list(b["ids"]))),
+    "drivers/remove_old": _ok(lambda b: devices.remove_old(list(b["infs"]))),
+    "drivers/backup": _ok(lambda b: devices.backup(b["folder"])),
+    "drivers/restore": _ok(lambda b: devices.restore(b["folder"])),
+    "drivers/ghosts": _ok(lambda b: devices.scan_ghosts()),
+    "drivers/ghosts/remove": _ok(lambda b: devices.remove_ghosts(list(b["ids"]))),
+    "drivers/device": _ok(lambda b: devices.device_action(b["action"], b.get("id", ""))),
+    "repair/run": _ok(lambda b: fixer.run(b["tool"], b.get("drive", ""))),
+    "repair/plan": _ok(lambda b: fixer.set_plan(b["guid"])),
+    "repair/plan/delete": _ok(lambda b: fixer.delete_plan(b["guid"])),
+    "shortcuts/remove": lambda b: {"results": shortcuts.remove_shortcuts(
+        list(b["paths"]), {os.path.normcase(i["path"]): i for i in shortcut_cache["items"]})},
+    "empty": _ok(lambda b: empty_folders.start(b["path"])),
+    "empty/cancel": _ok(lambda b: empty_folders.cancel()),
+    "empty/remove": lambda b: {"results": empty_folders.remove(list(b["paths"]))},
+    "regscan/remove": lambda b: {"results": regscan.remove(list(b["keys"]))},
+    "extensions/open": _ok(lambda b: extensions.open_page(b["bid"], b.get("profile_dir", ""), b.get("id", ""))),
+    "extensions/policy/remove": lambda b: extensions.remove_policy(b["key"], b["value"]),
+    "apps/uninstall/batch": _ok(lambda b: uninstaller.start_batch(list(b["keys"]), bool(b.get("quiet")))),
+    "apps/updates/uninstall": _ok(lambda b: update_remover.start(b["kb"])),
+    "shred": _ok(lambda b: shredder.start(list(b["paths"]))),
+    "shred/cancel": _ok(lambda b: shredder.cancel()),
+    "usage/export": _export_usage,
+    "monitor/start": lambda b: {"ok": monitor.start()},
+    "monitor/stop": lambda b: {"ok": monitor.stop()},
+    "monitor/autostart": _ok(lambda b: monitor.set_autostart(bool(b["on"]))),
 }
 
 
@@ -136,8 +245,21 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return self._json({"error": "unauthorized"}, 403)
         route = url.path[5:]
+        if route in GET_ROUTES:
+            try:
+                return self._json(GET_ROUTES[route](q))
+            except (KeyError, ValueError, RuntimeError, OSError) as e:
+                return self._json({"error": str(e)}, 400)
         if route == "ping":
             last_ping[0] = time.time()
+            if q.get("page"):
+                with pages_lock:
+                    pages[q["page"]] = last_ping[0]
+            return self._json({"ok": True})
+        if route == "bye":
+            with pages_lock:
+                pages.pop(q.get("page"), None)
+            said_bye[0] = time.time()
             return self._json({"ok": True})
         if route == "system":
             size, count = winapi.recycle_bin_info()
@@ -208,7 +330,8 @@ class Handler(BaseHTTPRequestHandler):
             fields = ("key", "kind", "name", "publisher", "version", "location", "loc_src", "size", "files",
                       "size_src", "installed", "used", "used_src", "uninstall", "shared_component", "blocked",
                       "shared_with")
-            return self._json([{f: a[f] for f in fields} for a in inventory.items])
+            return self._json([{**{f: a[f] for f in fields}, "quiet": bool(Uninstaller.quiet_command(a))}
+                               for a in inventory.items])
         return self._json({"error": "not found"}, 404)
 
     def do_POST(self):
@@ -220,6 +343,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._json({"error": "bad json"}, 400)
         try:
+            if route in POST_ROUTES:
+                return self._json(POST_ROUTES[route](body))
             if route == "scan":
                 scanner.start(body["path"])
                 return self._json({"ok": True})
@@ -318,12 +443,13 @@ class Handler(BaseHTTPRequestHandler):
                 args = f"--port {self.server.server_port + 1}"
                 if not cleaner.FROZEN:
                     args = f'"{os.path.abspath(__file__)}" {args}' + (" --window" if self.server.window else "")
-                return self._json({"ok": winapi.run_elevated(sys.executable, args)})
+                ok = elevate_self(args) if cleaner.FROZEN else winapi.run_elevated(sys.executable, args)
+                return self._json({"ok": ok})
             if route == "quit":
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return None
-        except (KeyError, ValueError, RuntimeError) as e:
+        except (KeyError, ValueError, RuntimeError, OSError) as e:
             return self._json({"error": str(e)}, 400)
         return self._json({"error": "not found"}, 404)
 
@@ -379,10 +505,28 @@ def watch_window(proc, server):
             server.shutdown()
             return
     # Edge passed the window to an Edge process that was already running (or a browser tab was
-    # used), so we can't wait on it: stop once the page has stopped checking in.
-    while time.time() - last_ping[0] < 150:
-        time.sleep(5)
+    # used), so we can't wait on it: stop when the last window said bye, or stopped checking in.
+    while True:
+        time.sleep(1)
+        now = time.time()
+        if now - last_ping[0] >= 150:
+            break
+        with pages_lock:
+            for k in [k for k, t in pages.items() if now - t >= 150]:
+                del pages[k]  # closed without saying bye
+            # a reload says bye then checks in again within a second: wait a few seconds
+            if said_bye[0] and not pages and now - said_bye[0] >= 6:
+                break
     server.shutdown()
+
+
+def elevate_self(params=""):
+    """Start this Clearspace.exe again as administrator (Windows asks). Returns True if it started."""
+    os.environ["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # its own unpacked files: ours go when we exit
+    try:
+        return winapi.run_elevated(sys.executable, params)
+    finally:
+        os.environ.pop("PYINSTALLER_RESET_ENVIRONMENT", None)
 
 
 def already_running(port):
@@ -402,17 +546,25 @@ def main():
     parser.add_argument("--clean-safe", action="store_true", help="clean the items rated Safe and exit")
     parser.add_argument("--uninstall", action="store_true", help="remove the installed app (asks first)")
     parser.add_argument("--quiet", action="store_true", help="with --uninstall: no questions, keep the data")
+    parser.add_argument("--monitor", action="store_true", help="show the performance monitor bar")
     args = parser.parse_args()
     if args.uninstall:
         if not cleaner.FROZEN:
             sys.exit("--uninstall works only for the installed Clearspace.exe")
         import selfinstall
         sys.exit(selfinstall.uninstall(sys.executable, quiet=args.quiet)[0])
+    if args.monitor:
+        sys.exit(monitor.main())
     if args.clean_safe:
         freed, removed, failed = schedule.run_clean()
         print(f"Removed {removed} files ({freed / 1e6:.1f} MB), skipped {failed}")
         return
-    window = args.window or cleaner.FROZEN
+    window = (args.window or cleaner.FROZEN) and not args.no_browser
+    if window and cleaner.FROZEN and not winapi.is_admin() and not already_running(args.port):
+        # Clearspace runs as administrator: Windows asks at each start. If you say no, it runs as a
+        # standard user. The monitor, the scheduled cleaning and the uninstaller never ask.
+        if elevate_self(f"--port {args.port}" if args.port != 8765 else ""):
+            return
     try:
         server = Server(("127.0.0.1", args.port), Handler)  # local only
     except OSError:
