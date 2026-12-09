@@ -1,5 +1,5 @@
-"""Draw the Clearspace icon without any image library: a disk-usage ring (used space in a teal-to-blue
-sweep, free space dim) on a dark rounded tile.
+"""Draw the Clearspace icon without any image library: a disk-usage ring (used space in the app's blue
+accent, free space gray) on a dark rounded tile.
 
 Writes clearspace/web/icon.png (window icon) and tools/clearspace.ico (the .exe icon).
 """
@@ -10,9 +10,10 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-TILE_TOP, TILE_BOTTOM = (31, 42, 58), (14, 20, 30)  # dark slate, lighter at the top
-RING_START, RING_END = (45, 212, 191), (61, 142, 224)  # teal to blue along the used part
-FREE = (58, 70, 88)
+# The app's own dark theme (app.css): window grays, the blue accent, the meter track.
+TILE_TOP, TILE_BOTTOM = (46, 46, 46), (32, 32, 32)  # --pane-2 to --window
+RING_START, RING_END = (61, 142, 224), (61, 142, 224)  # --accent
+FREE = (74, 74, 74)  # --border-strong
 RADIUS = 0.22            # tile corner
 RING_OUT, RING_IN = 0.37, 0.25
 USED = 0.72              # share of the ring that is "used"
