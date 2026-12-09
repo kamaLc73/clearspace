@@ -411,6 +411,7 @@ def pct(v):
 
 BG, LINE, TEXT, MUTED = "#202020", "#3b3b3b", "#e4e4e4", "#9a9a9a"
 ACCENT, WARN, BAD, HOVER = "#3d8ee0", "#d6a536", "#e0605a", "#2e2e2e"
+SEE_THROUGH = 0.82  # window opacity when the mouse is not over the bar
 TOP = 5  # programs listed in Details
 
 
@@ -486,31 +487,31 @@ class Bar:
         fams = set(tkfont.families())
         semibold = "Segoe UI Semibold" if "Segoe UI Semibold" in fams else "Segoe UI"
         icons = next((f for f in ("Segoe Fluent Icons", "Segoe MDL2 Assets") if f in fams), None)
-        self.f_label = tkfont.Font(family="Segoe UI", size=7)
-        self.f_value = tkfont.Font(family=semibold, size=10)
+        self.f_label = tkfont.Font(family="Segoe UI", size=6)
+        self.f_value = tkfont.Font(family=semibold, size=9)
         self.f_text = tkfont.Font(family="Segoe UI", size=8)
         self.f_head = tkfont.Font(family=semibold, size=7)
         self.f_icon = tkfont.Font(family=icons or "Segoe UI", size=8 if icons else 8)
         self.glyphs = ("\ue70d", "\ue70e") if icons else ("\u25be", "\u25b4")  # arrow down, up
         self.f_close = tkfont.Font(family=icons or "Segoe UI", size=7 if icons else 8)
-        self.f_boost = tkfont.Font(family=icons or semibold, size=13 if icons else 7)
+        self.f_boost = tkfont.Font(family=icons or semibold, size=11 if icons else 6)
         self.boost_glyph = "\ue945" if icons else "RAM"  # a lightning bolt
         self.x_glyph = "\ue711" if icons else "\u2715"
         p = self.px
 
         bar = self.bar = tk.Frame(root, bg=BG)
         bar.pack(fill="x")
-        self.boost = tk.Canvas(bar, width=p(24), height=p(24), bg=BG, highlightthickness=0, cursor="hand2")
-        self.boost.grid(row=0, column=0, padx=(p(8), p(6)), pady=p(6))
+        self.boost = tk.Canvas(bar, width=p(16), height=p(16), bg=BG, highlightthickness=0, cursor="hand2")
+        self.boost.grid(row=0, column=0, padx=(p(5), p(3)), pady=p(3))
         self.boost.bind("<Enter>", lambda e: self._boost_hover(True), add="+")
         self.boost.bind("<Leave>", lambda e: self._boost_hover(False), add="+")
         self.values, self.meters = {}, {}
         col = 1
         for key, label, width in (("ram", "RAM", 4), ("cpu", "CPU", 4), ("disk", "DISK", 4), ("net", "NET", 9)):
             cell = tk.Frame(bar, bg=BG)
-            cell.grid(row=0, column=col, padx=(p(6), p(6)), sticky="w")
-            tk.Label(cell, text=label, font=self.f_label, fg=MUTED, bg=BG, anchor="w").pack(fill="x")
-            v = tk.Label(cell, text="–", font=self.f_value, fg=TEXT, bg=BG, anchor="w", width=width, pady=0)
+            cell.grid(row=0, column=col, padx=(p(4), p(4)), sticky="w")
+            tk.Label(cell, text=label, font=self.f_label, fg=MUTED, bg=BG, anchor="w", bd=0, pady=0).pack(fill="x")
+            v = tk.Label(cell, text="–", font=self.f_value, fg=TEXT, bg=BG, anchor="w", width=width, pady=0, bd=0)
             v.pack(fill="x")
             # a thin usage meter under each percentage (none for the network: it has no 100 %)
             m = tk.Canvas(cell, height=p(2), width=1, bg=LINE if key != "net" else BG, highlightthickness=0)
@@ -520,7 +521,7 @@ class Bar:
                 self.meters[key] = (m, m.create_rectangle(0, 0, 0, p(2), fill=ACCENT, outline=""))
             col += 1
         self.arrow = tk.Label(bar, text=self.glyphs[0], font=self.f_icon, fg=MUTED, bg=BG, cursor="hand2",
-                              padx=p(8))
+                              padx=p(5))
         self.arrow.grid(row=0, column=col + 1, sticky="ns")
         self._hover(self.arrow, MUTED, TEXT)
 
@@ -535,6 +536,9 @@ class Bar:
         self.menu.add_separator()
         self.on_top = tk.BooleanVar(value=bool(self.settings.get("on_top")))
         self.menu.add_checkbutton(label="Keep on top of windows", variable=self.on_top, command=self._set_layer)
+        self.see_through = tk.BooleanVar(value=self.settings.get("see_through", True))
+        self.menu.add_checkbutton(label="See-through background", variable=self.see_through,
+                                  command=self._set_see_through)
         self.auto = tk.BooleanVar(value=False)
         self.menu.add_checkbutton(label="Start with Windows", variable=self.auto, command=self._set_auto)
         self.menu.add_separator()
@@ -542,7 +546,7 @@ class Bar:
 
         # the button fills the bar's height, with a small margin; the bar keeps its height
         bar.update_idletasks()
-        margin = p(5)
+        margin = p(3)
         self.boost.grid_configure(pady=margin)
         self._draw_boost(bar.winfo_reqheight() - 2 * margin)
         self._bind_tree(bar)
@@ -561,7 +565,27 @@ class Bar:
         root.deiconify()
         if self.settings.get("details"):
             self.toggle()
+        self.alpha = None
+        self._watch_pointer()
         self.tick()
+
+    def _watch_pointer(self):
+        """See-through, except while the mouse is over the bar (then solid, easy to read)."""
+        try:
+            x, y = self.root.winfo_pointerxy()
+            rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
+            inside = rx <= x < rx + self.root.winfo_width() and ry <= y < ry + self.root.winfo_height()
+            alpha = 1.0 if inside or not self.see_through.get() else SEE_THROUGH
+            if alpha != self.alpha:
+                self.root.attributes("-alpha", alpha)
+                self.alpha = alpha
+        except self.tk.TclError:
+            return
+        self.root.after(120, self._watch_pointer)
+
+    def _set_see_through(self):
+        self.settings["see_through"] = self.see_through.get()
+        self._save()
 
     def px(self, n):
         return max(1, round(n * self.s))
@@ -621,7 +645,7 @@ class Bar:
 
     def _draw_boost(self, n):
         """A rounded tile with a lightning bolt in the accent colour, n pixels square."""
-        c, r, e = self.boost, self.px(7), n - 1
+        c, r, e = self.boost, self.px(5), n - 1
         c.configure(width=n, height=n)
         tile = [r, 0, e - r, 0, e, 0, e, r, e, e - r, e, e, e - r, e, r, e, 0, e, 0, e - r, 0, r, 0, 0]
         self.boost_circle = c.create_polygon(tile, smooth=True, fill="#2b2b2b", outline=LINE)

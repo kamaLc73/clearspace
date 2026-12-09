@@ -1,23 +1,22 @@
-"""Draw the Clearspace icon (a treemap of a disk, like the one in Disk usage) without any image library.
+"""Draw the Clearspace icon without any image library: a disk-usage ring (used space in a teal-to-blue
+sweep, free space dim) on a dark rounded tile.
 
 Writes clearspace/web/icon.png (window icon) and tools/clearspace.ico (the .exe icon).
 """
+import math
 import os
 import struct
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-TILE = (30, 39, 50)        # dark slate tile
-# Treemap blocks as fractions of the tile: (x0, y0, x1, y1, colour). The largest block is the
-# "big folder" the app is built to find; the light one is free space.
-BLOCKS = [
-    (0.16, 0.16, 0.58, 0.84, (38, 166, 154)),   # teal, largest
-    (0.62, 0.16, 0.84, 0.50, (242, 177, 52)),   # amber
-    (0.62, 0.54, 0.84, 0.84, (226, 232, 238)),  # free space
-]
-RADIUS = 0.2       # tile corner
-BLOCK_RADIUS = 0.04
+TILE_TOP, TILE_BOTTOM = (31, 42, 58), (14, 20, 30)  # dark slate, lighter at the top
+RING_START, RING_END = (45, 212, 191), (61, 142, 224)  # teal to blue along the used part
+FREE = (58, 70, 88)
+RADIUS = 0.22            # tile corner
+RING_OUT, RING_IN = 0.37, 0.25
+USED = 0.72              # share of the ring that is "used"
+GAP = 0.025              # gap between used and free, as a share of the turn
 
 
 def in_round_rect(x, y, x0, y0, x1, y1, r):
@@ -28,14 +27,23 @@ def in_round_rect(x, y, x0, y0, x1, y1, r):
     return dx * dx + dy * dy <= r * r
 
 
+def mix(a, b, t):
+    return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
+
+
 def colour_at(n, x, y):
     u, v = x / n, y / n
     if not in_round_rect(u, v, 0, 0, 1, 1, RADIUS):
         return None
-    for x0, y0, x1, y1, c in BLOCKS:
-        if in_round_rect(u, v, x0, y0, x1, y1, BLOCK_RADIUS):
-            return c
-    return TILE
+    dx, dy = u - 0.5, v - 0.5
+    d = math.hypot(dx, dy)
+    if RING_IN <= d <= RING_OUT:
+        turn = (math.atan2(dx, -dy) / (2 * math.pi)) % 1.0  # 0 at the top, clockwise
+        if GAP / 2 <= turn <= USED - GAP / 2:
+            return mix(RING_START, RING_END, turn / USED)
+        if USED + GAP / 2 <= turn <= 1 - GAP / 2:
+            return FREE
+    return mix(TILE_TOP, TILE_BOTTOM, v)
 
 
 def pixel(n, px, py, ss=4):
