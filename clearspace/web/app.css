@@ -329,3 +329,7 @@ body.busy #sb-busy + span { border-left: 0; padding-left: 0; }
 pre.output { margin: 0; max-height: 170px; overflow: auto; white-space: pre-wrap; user-select: text; color: var(--muted); }
 #dr-pc fieldset.box { max-width: 760px; }
 .dialog-body li { overflow-wrap: anywhere; }
+
+/* program icons in front of names */
+.ico { display: inline-block; width: 16px; height: 16px; margin-right: 7px; vertical-align: -3px; flex: none; }
+.ico.none { visibility: hidden; }

@@ -25,6 +25,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
 from clearspace.core import cleaner
+from clearspace.core import icons
 from clearspace.core import winapi
 from clearspace.clean.apps import _powershell, split_command
 
@@ -265,6 +266,7 @@ def list_items():
             st = _values(winreg.HKEY_CURRENT_USER, f"{APPMODEL}\\{fam}\\{task}").get("State")
             if isinstance(st, int) and st in STORE_STATES:
                 stores.append({"id": f"store|{fam}|{task}", "kind": "store", "entry": task, "family": fam,
+                               "icon": icons.family_logo(fam),
                                "command": "", "exe": "", "machine": False, "enabled": STORE_STATES[st],
                                "state": st, "off_at": 0, "where": f"HKCU\\{APPMODEL}\\{fam}\\{task}"})
     items += stores

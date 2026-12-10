@@ -20,7 +20,9 @@ import winreg
 from ctypes import wintypes
 
 from clearspace.core import cleaner
+from clearspace.core import icons
 from clearspace.core import winapi
+from clearspace.speedup import fans
 
 MUTEX = "Local\\ClearspaceMonitor"
 QUIT_EVENT = "Local\\ClearspaceMonitorQuit"
@@ -220,6 +222,8 @@ class Metrics:
         self.write = self._add(r"\PhysicalDisk(_Total)\Disk Write Bytes/sec")
         self.down = self._add(r"\Network Interface(*)\Bytes Received/sec")
         self.up = self._add(r"\Network Interface(*)\Bytes Sent/sec")
+        # the PC's thermal zone (the processor area), in tenths of a kelvin; no administrator rights needed
+        self.heat = self._add(r"\Thermal Zone Information(*)\High Precision Temperature")
         if self.q:
             self.pdh.PdhCollectQueryData(self.q)  # rates need two samples: the first one is taken now
 
@@ -255,6 +259,22 @@ class Metrics:
                 total += items[i].val.value
         return total
 
+    def _hottest(self, h):
+        """The hottest thermal zone in degrees Celsius, or None if Windows has no sensor."""
+        if not h:
+            return None
+        size, count = wintypes.DWORD(0), wintypes.DWORD(0)
+        r = self.pdh.PdhGetFormattedCounterArrayW(h, PDH_DOUBLE, ctypes.byref(size), ctypes.byref(count), None)
+        if (r & 0xFFFFFFFF) != PDH_MORE_DATA or not size.value:
+            return None
+        buf = (ctypes.c_byte * size.value)()
+        if self.pdh.PdhGetFormattedCounterArrayW(h, PDH_DOUBLE, ctypes.byref(size), ctypes.byref(count), buf):
+            return None
+        items = ctypes.cast(buf, ctypes.POINTER(_ITEM))
+        temps = [items[i].val.value / 10 - 273.15 for i in range(count.value) if items[i].val.CStatus <= 1]
+        temps = [t for t in temps if 1 < t < 150]  # a zone with no real sensor reports 0 K or nonsense
+        return max(temps) if temps else None
+
     def sample(self):
         if self.q:
             self.pdh.PdhCollectQueryData(self.q)
@@ -269,7 +289,41 @@ class Metrics:
             "cpu": clamp(self._value(self.cpu)), "disk": None if idle is None else clamp(100 - idle),
             "read": self._value(self.read), "write": self._value(self.write),
             "down": self._nic_total(self.down), "up": self._nic_total(self.up),
+            "temp": self._hottest(self.heat),
         }
+
+
+class GpuHeat:
+    """The NVIDIA graphics card's temperature, from the driver's own library (nvml.dll)."""
+
+    def __init__(self):
+        self.dev, self.lib, self.tried = None, None, False
+
+    def _open(self):
+        self.tried = True
+        for path in (os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvml.dll"),
+                     os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                                  "NVIDIA Corporation", "NVSMI", "nvml.dll")):
+            if not os.path.isfile(path):
+                continue
+            try:
+                lib = ctypes.CDLL(path)
+                if lib.nvmlInit_v2() != 0:
+                    continue
+                dev = ctypes.c_void_p()
+                if lib.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(dev)) == 0:
+                    self.lib, self.dev = lib, dev
+                    return
+            except OSError:
+                continue
+
+    def read(self):
+        if not self.tried:
+            self._open()
+        if not self.dev:
+            return None
+        t = ctypes.c_uint()
+        return t.value if self.lib.nvmlDeviceGetTemperature(self.dev, 0, ctypes.byref(t)) == 0 else None
 
 
 def _under_windows(path):
@@ -411,6 +465,7 @@ def pct(v):
 
 BG, LINE, TEXT, MUTED = "#202020", "#3b3b3b", "#e4e4e4", "#9a9a9a"
 ACCENT, WARN, BAD, HOVER = "#3d8ee0", "#d6a536", "#e0605a", "#2e2e2e"
+CHIP, CHIP_ON = "#2b2b2b", "#24405e"  # the fan buttons, and the one in use
 SEE_THROUGH = 0.82  # window opacity when the mouse is not over the bar
 TOP = 5  # programs listed in Details
 
@@ -472,7 +527,8 @@ class Bar:
         import tkinter.font as tkfont
         self.tk = tk
         self.quit_event = quit_event
-        self.metrics, self.programs = Metrics(), Programs()
+        self.metrics, self.programs, self.gpu_heat = Metrics(), Programs(), GpuHeat()
+        self.gpu_temp = None
         self.ticks, self.drag, self.moved_back, self.last = 0, None, None, None
         self.freeing, self.tip_after, self.tip_kind = False, None, None
         self.settings = self._load()
@@ -507,7 +563,10 @@ class Bar:
         self.boost.bind("<Leave>", lambda e: self._boost_hover(False), add="+")
         self.values, self.meters = {}, {}
         col = 1
-        for key, label, width in (("ram", "RAM", 4), ("cpu", "CPU", 4), ("disk", "DISK", 4), ("net", "NET", 9)):
+        parts = ((("ram", "RAM", 4), ("cpu", "CPU", 4), ("disk", "DISK", 4), ("temp", "CPU TEMP", 4))
+                 + ((("gpu", "GPU TEMP", 4),) if self.gpu_heat.read() is not None else ())
+                 + (("net", "NET", 9),))
+        for key, label, width in parts:
             if col > 1:  # a thin line between the parts
                 tk.Frame(bar, bg=LINE, width=1).grid(row=0, column=2 * col - 2, sticky="ns", pady=p(6))
             cell = tk.Frame(bar, bg=BG)
@@ -614,7 +673,8 @@ class Bar:
             row += 1
             items = []
             for _ in range(TOP):
-                name = tk.Label(body, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="w", width=1)
+                name = tk.Label(body, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="w", width=1,
+                                compound="left", image=self._icon(None), padx=0)
                 name.grid(row=row, column=0, sticky="we")
                 val = tk.Label(body, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="e", width=7)
                 val.grid(row=row, column=1, sticky="e")
@@ -630,7 +690,7 @@ class Bar:
                 row += 1
             self.rows[key] = (total, items)
         self.io = {}
-        for key, title in (("disk", "DISK"), ("net", "NETWORK")):
+        for key, title in (("disk", "DISK"), ("net", "NETWORK"), ("temp", "TEMPERATURE")):
             line = tk.Frame(body, bg=BG)
             line.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(6), 0))
             tk.Label(line, text=title, font=self.f_head, fg=MUTED, bg=BG, anchor="w").pack(side="left")
@@ -641,6 +701,33 @@ class Bar:
                 pair.insert(0, v)
             self.io[key] = pair
             row += 1
+        # FANS: Windows' power mode (the fans follow it), and on HP OMEN / Victus the BIOS Max fan switch
+        line = tk.Frame(body, bg=BG)
+        line.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(6), 0))
+        tk.Label(line, text="FANS", font=self.f_head, fg=MUTED, bg=BG, anchor="w").pack(side="left")
+        self.fan_rpm = tk.Label(line, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="e")
+        self.fan_rpm.pack(side="right")
+        row += 1
+        chips = tk.Frame(body, bg=BG)
+        chips.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(4), 0))
+        self.mode_chips = {}
+        if fans.power_mode() is not None:
+            for key, label, _ in fans.MODES:
+                chip = tk.Label(chips, text=label, font=self.f_text, fg=MUTED, bg=CHIP, padx=p(7), pady=p(2),
+                                cursor="hand2")
+                chip.pack(side="left", padx=(0, p(4)))
+                chip.bind("<Button-1>", lambda e, k=key: self._set_mode(k))
+                self.mode_chips[key] = chip
+        self.max_fan = None
+        self.fan_job = None
+        if fans.hp_gaming():
+            self.max_fan = tk.Label(chips, text="Max fan", font=self.f_text, fg=MUTED, bg=CHIP, padx=p(7),
+                                    pady=p(2), cursor="hand2")
+            self.max_fan.pack(side="right")
+            self.max_fan.bind("<Button-1>", lambda e: self._toggle_max_fan())
+            self._show_max_fan(fans.last())
+        row += 1
+        self._show_mode()
         links = tk.Frame(body, bg=BG)
         links.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(8), 0))
         for text, fn, side in (("Open Clearspace", open_clearspace, "left"),
@@ -937,6 +1024,9 @@ class Bar:
         self._save()
 
     def _update_details(self, m):
+        self._show_mode()  # it can also change in Settings
+        if self.max_fan and not self.fan_job:
+            self._show_max_fan(fans.last())  # an old reading is dropped: HP's service changes it too
         progs = self.programs.sample()
         for key, field, fmt in (("mem", "mem", size), ("cpu", "cpu", pct)):
             total, items = self.rows[key]
@@ -947,13 +1037,99 @@ class Bar:
                 g = top[i] if i < len(top) else None
                 it["prog"] = g
                 name = g["name"] if g else ""
-                it["name"].configure(text=self._fit(name, it["name"].winfo_width() - self.px(4)))
+                it["name"].configure(text="  " + self._fit(name, it["name"].winfo_width() - self.px(4) - self.icon_px - self.px(6)),
+                                     image=self._icon(g["path"] if g else None))
                 it["val"].configure(text=fmt(g[field]) if g else "")
                 it["end"].configure(text=self.x_glyph if it["over"] and g and not g["protected"] else "")
         for key, (a, b) in (("disk", (f"Read {speed(m['read'])}", f"Write {speed(m['write'])}")),
-                            ("net", (f"Down {speed(m['down'])}", f"Up {speed(m['up'])}"))):
+                            ("net", (f"Down {speed(m['down'])}", f"Up {speed(m['up'])}")),
+                            ("temp", self._temps(m))):
             self.io[key][0].configure(text=a)
             self.io[key][1].configure(text=b)
+        need = self.root.winfo_reqheight()
+        if need > self.h_full:  # program icons made the rows taller: show everything
+            self.h_full = need
+            self.root.geometry(f"{self.w}x{need}")
+
+    def _show_mode(self):
+        mode = fans.power_mode()
+        for key, chip in self.mode_chips.items():
+            on = key == mode
+            chip.configure(bg=CHIP_ON if on else CHIP, fg=TEXT if on else MUTED)
+
+    def _set_mode(self, key):
+        ok = fans.set_power_mode(key)
+        self._show_mode()
+        if not ok:
+            self._tip("Windows kept its current power mode on this PC", 4000, "result")
+
+    def _show_max_fan(self, state):
+        if not self.max_fan:
+            return
+        on = bool(state and state.get("max"))
+        self.max_fan.configure(text="Max fan: On" if on else "Max fan: Off" if state else "Max fan",
+                               bg=CHIP_ON if on else CHIP, fg=TEXT if on else MUTED)
+        rpm = (state or {}).get("rpm") or []
+        self.fan_rpm.configure(text=" · ".join(f"{r:,} RPM" for r in rpm) if rpm else "")
+
+    def _toggle_max_fan(self):
+        """Max fan on or off: Clearspace asks for administrator rights (the BIOS needs them), sets it and
+        reads it back."""
+        if self.fan_job:
+            return
+        action = "toggle"  # decided by the elevated call, from what the BIOS says right then
+        if cleaner.FROZEN:
+            exe, params = sys.executable, f"--fan {action}"
+        else:
+            exe = sys.executable.replace("pythonw.exe", "python.exe")
+            params = f'"{os.path.join(cleaner.ROOT, "app.py")}" --fan {action}'
+        self._front()
+        job = winapi.start_elevated(exe, params)
+        if job is None:
+            return  # the user said no to the prompt
+        self.fan_job = (job, time.time())
+        self.max_fan.configure(text="Max fan…")
+        self.root.after(500, self._wait_max_fan)
+
+    def _wait_max_fan(self):
+        job, started = self.fan_job
+        code = job.poll()
+        if code is None and time.time() - started < 60:
+            self.root.after(500, self._wait_max_fan)
+            return
+        self.fan_job = None
+        self._show_max_fan(fans.last())
+        if code != 0:
+            self._tip("The BIOS did not change Max fan", 4000, "result")
+
+    def _icon(self, path):
+        """The program's icon (16 px, scaled with the screen), or an empty picture of the same size."""
+        if not hasattr(self, "icons"):
+            self.icons, self.icon_px = {}, self.px(16)
+        if path not in self.icons:
+            img = None
+            if path:
+                import base64
+                try:
+                    data = icons.png(path, self.icon_px)
+                    if data:
+                        img = self.tk.PhotoImage(master=self.root, data=base64.b64encode(data))
+                        k = img.width() / self.icon_px
+                        if k >= 1.5:  # a bigger picture than asked: shrink it to fit
+                            img = img.subsample(round(k))
+                except Exception:  # noqa: BLE001 - a broken icon must not stop the monitor
+                    img = None
+            if img is None:
+                img = self.icons.get(None) or self.tk.PhotoImage(master=self.root, width=self.icon_px, height=self.icon_px)
+            if len(self.icons) > 300:
+                self.icons = {None: self.icons.get(None)}
+            self.icons[path] = img
+        return self.icons[path]
+
+    def _temps(self, m):
+        cpu = m.get("temp")
+        gpu = self.gpu_temp if "gpu" in self.values else self.gpu_heat.read()
+        return ("" if cpu is None else f"Processor {cpu:.0f}°C", "" if gpu is None else f"Graphics {gpu}°C")
 
     def _fit(self, text, width):
         """The text, cut with "…" to fit the width in pixels."""
@@ -1067,8 +1243,14 @@ class Bar:
             if _k32.WaitForSingleObject(self.quit_event, 0) == 0:
                 return self.close()
             m = self.last = self.metrics.sample()
-            for key, v in (("ram", m["ram"]), ("cpu", m["cpu"]), ("disk", m["disk"])):
-                self._set(self.values[key], pct(v), level(v))
+            if "gpu" in self.values and self.ticks % 3 == 0:  # the graphics card every 3 seconds
+                self.gpu_temp = self.gpu_heat.read()
+            for key, v in (("ram", m["ram"]), ("cpu", m["cpu"]), ("disk", m["disk"]), ("temp", m["temp"]),
+                           ("gpu", self.gpu_temp)):
+                if key not in self.values:
+                    continue
+                self._set(self.values[key], (pct(v) if key not in ("temp", "gpu") else "–" if v is None
+                                             else f"{v:.0f}°C"), level(v))
                 canvas, rect = self.meters[key]
                 canvas.coords(rect, 0, 0, canvas.winfo_width() * (v or 0) / 100, self.px(2))
                 canvas.itemconfigure(rect, fill=ACCENT if level(v) == TEXT else level(v))

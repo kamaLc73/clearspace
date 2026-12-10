@@ -313,7 +313,7 @@ const swList = markList({
   },
   selText: m => `${plural(m.length, "item")} marked`,
   canMark: i => i.can,
-  row: i => `<td title="${esc(i.name)}">${esc(i.name)}</td><td>${esc(i.version)}</td><td>${esc(i.available)}</td>
+  row: i => `<td title="${esc(i.name)}">${ico(i.view === "updates" ? appIcon(i.name) : "")}${esc(i.name)}</td><td>${esc(i.version)}</td><td>${esc(i.available)}</td>
     <td class="${i.warn ? "warn-text" : "muted"}" title="${esc(i.note)}">${esc(i.note)}</td>`,
   describe: i => `<b>${esc(i.name)}</b>   <span class="mono">${esc(i.id)}</span>\n${esc(i.about)}`,
   menu: i => i.view === "updates" ? [
@@ -835,7 +835,7 @@ const exList = markList({
   sum: "#ex-sum", details: "#ex-details",
   filter: i => !$("#ex-browser").value || i.browser === $("#ex-browser").value,
   summary: list => `${plural(list.length, "extension")}${list.some(i => i.policy) ? `, ${num(list.filter(i => i.policy).length)} forced by policy` : ""}`,
-  row: i => `<td title="${esc(i.name)}">${esc(i.name)}${i.theme ? ' <span class="muted">theme</span>' : ""}</td>
+  row: i => `<td title="${esc(i.name)}">${ico(i.icon)}${esc(i.name)}${i.theme ? ' <span class="muted">theme</span>' : ""}</td>
     <td>${esc(i.browser)}</td><td>${esc(i.profile)}</td><td class="${i.enabled ? "" : "muted"}">${i.state}</td>
     <td class="${i.policy ? "warn-text" : ""}">${esc(i.source)}</td><td>${esc(i.version)}</td>`,
   describe: i => `<b>${esc(i.name)}</b> ${esc(i.version)}   <span class="mono">${esc(i.id)}</span>\n${esc(i.about || "")}` +

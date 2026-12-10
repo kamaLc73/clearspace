@@ -21,7 +21,7 @@ New to cleaning a PC? Read the [beginner guide](docs/GUIDE.md).
 - Windows repair tools
 - "Analyze with Clearspace" when you right-click a folder or drive in Explorer
 - Updates itself: Help › Check for updates
-- Performance monitor on the desktop: RAM, CPU, disk and network, the programs using the most, and a Free up RAM button. It keeps running after you close the app.
+- Performance monitor on the desktop: RAM, CPU, disk, CPU and GPU temperature, network, the programs using the most, fan modes (and Max fan on HP OMEN / Victus), and a Free up RAM button. It keeps running after you close the app.
 
 <img src="docs/screenshots/monitor.png" alt="Performance monitor bar with its details open" width="342">
 

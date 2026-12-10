@@ -288,7 +288,7 @@ def file_info(path: str) -> dict:
             if key in out:
                 continue
             if _ver.VerQueryValueW(buf, rf"\StringFileInfo\{lang}\{name}", ctypes.byref(p), ctypes.byref(n)) and n.value:
-                v = ctypes.wstring_at(p.value, n.value).rstrip("\0").strip()
+                v = ctypes.wstring_at(p.value, n.value).split("\0")[0].strip()  # n can run past the text
                 if v:
                     out[key] = v
     return out

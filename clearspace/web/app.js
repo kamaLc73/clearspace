@@ -361,6 +361,18 @@ function markSorted(table, st) {
     th.classList.toggle("desc", th.dataset.key === st.key && st.desc);
   });
 }
+// A program's icon in front of its name (from /api/icon); blank space keeps the names lined up
+const iconUrl = src => `/api/icon?s=32&t=${encodeURIComponent(TOKEN)}&src=${encodeURIComponent(src)}`;
+const GENERIC_ICON = "%SystemRoot%\\System32\\imageres.dll,-15";  // Windows' plain program icon
+const ico = src => `<img class="ico" src="${iconUrl(src || GENERIC_ICON)}" alt="" loading="lazy" onerror="this.className='ico none';this.removeAttribute('src')">`;
+let progIcons = [];  // name and icon of each installed program (registry only: quick)
+api("apps/icons").then(r => { progIcons = r; }).catch(() => {});
+const appIcon = name => {  // a program's icon by its name
+  const n = (name || "").toLowerCase();
+  const a = n && [...progs.items, ...progIcons].find(x => x.icon && (x.name.toLowerCase() === n || x.name.toLowerCase().startsWith(n + " ")));
+  return a ? a.icon : "";
+};
+const storeIcon = fam => (progs.items.find(x => x.family && x.family.toLowerCase() === (fam || "").toLowerCase()) || {}).icon || "";
 const placeholder = (tbody, cols, text) => { tbody.innerHTML = `<tr class="placeholder"><td colspan="${cols}">${text}</td></tr>`; };
 const pcell = (pct, cls = "") => `<div class="pcell"><div class="pbar ${cls}"><i style="width:${Math.min(100, Math.max(pct, 0)).toFixed(1)}%"></i></div><span>${pct.toFixed(1)}%</span></div>`;
 
@@ -1192,7 +1204,7 @@ function renderStartup() {
   if (!list.length) { placeholder(tb, 7, "No startup programs."); return selectStartup(null); }
   tb.innerHTML = list.map(i => `<tr data-k="${esc(i.id)}" class="${i.enabled ? "" : "off"}">
     <td class="cb"><input type="checkbox" ${su.marked.has(i.id) ? "checked" : ""} ${i.locked ? "disabled" : ""}></td>
-    <td title="${esc(i.name)}">${esc(i.name)}${i.missing ? ' <span class="warn-text">(program not found)</span>' : ""}</td>
+    <td title="${esc(i.name)}">${ico(i.kind === "store" ? i.icon || storeIcon(i.family) : i.missing ? "" : i.exe)}${esc(i.name)}${i.missing ? ' <span class="warn-text">(program not found)</span>' : ""}</td>
     <td class="muted" title="${esc(i.publisher)}">${esc(i.publisher)}</td>
     <td>${i.enabled ? "On" : "Off"}</td>
     <td class="num">${i.running ? fmt(i.running.mem) : i.service_state === "Running" ? "Running" : '<span class="muted">Not running</span>'}</td>
@@ -1466,7 +1478,7 @@ function renderApps() {
   if (!list.length) { placeholder(tb, 7, progs.items.length ? "No programs match the filter." : "Reading installed programs…"); return selectApp(null); }
   tb.innerHTML = list.map(a => `<tr data-k="${esc(a.key)}" class="${a.blocked ? "disabled" : ""}">
     <td class="cb"><input type="checkbox" ${progs.marked.has(a.key) ? "checked" : ""} ${a.blocked ? "disabled" : ""}></td>
-    <td title="${esc(a.name)}">${esc(a.name)}</td>
+    <td title="${esc(a.name)}">${ico(a.icon)}${esc(a.name)}</td>
     <td class="muted" title="${esc(a.publisher)}">${esc(a.publisher)}</td>
     <td class="num">${a.size_src ? fmt(a.size) : a.location && !a.shared_with ? "Measuring" : ""}</td>
     <td class="num">${date(a.installed)}</td>

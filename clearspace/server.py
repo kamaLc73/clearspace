@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlparse
 import clearspace
 from clearspace.clean import browsers
 from clearspace.core import cleaner
+from clearspace.core import icons
 from clearspace.maintain import drivers
 from clearspace.maintain import extensions
 from clearspace.clean import extras
@@ -45,7 +46,7 @@ from clearspace.speedup import startup
 from clearspace.clean import sysfiles
 from clearspace.core import winapi
 from clearspace.clean import winupdate
-from clearspace.clean.apps import Inventory, Uninstaller
+from clearspace.clean.apps import Inventory, Uninstaller, read_programs
 from clearspace.clean.dupes import DuplicateFinder
 from clearspace.clean.projects import ProjectJunkFinder
 from clearspace.analyze.scanner import Scanner
@@ -119,6 +120,7 @@ GET_ROUTES = {  # route -> function(query) for the maintenance views
     "empty/results": lambda q: empty_folders.results(),
     "regscan": lambda q: regscan.scan(),
     "extensions": lambda q: extensions.scan(),
+    "apps/icons": lambda q: [{"name": a["name"], "icon": a["icon"]} for a in read_programs() if a["icon"]],
     "apps/updates": lambda q: {"items": extras.installed_updates(), "admin": winapi.is_admin()},
     "apps/updates/status": lambda q: update_remover.job.status(),
     "shred/status": lambda q: shredder.job.status(),
@@ -245,6 +247,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _icon(self, q):
+        if not secrets.compare_digest(q.get("t", ""), TOKEN):
+            return self._json({"error": "unauthorized"}, 403)
+        try:
+            data = icons.png(q.get("src", ""), int(q.get("s") or 32))
+        except (ValueError, OSError):
+            data = None
+        if not data:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=3600")  # the page asks once per program
+        self.end_headers()
+        self.wfile.write(data)
+
     # ------------------------------------------------------------ routes
     def do_GET(self):
         url = urlparse(self.path)
@@ -252,6 +274,8 @@ class Handler(BaseHTTPRequestHandler):
         if not url.path.startswith("/api/"):
             rel = url.path.lstrip("/") or "index.html"
             return self._static(rel)
+        if url.path == "/api/icon":  # a picture tag can't send the header: the token comes in the address
+            return self._icon(q)
         if not self._authorized():
             return self._json({"error": "unauthorized"}, 403)
         route = url.path[5:]
@@ -340,7 +364,8 @@ class Handler(BaseHTTPRequestHandler):
             fields = ("key", "kind", "name", "publisher", "version", "location", "loc_src", "size", "files",
                       "size_src", "installed", "used", "used_src", "uninstall", "shared_component", "blocked",
                       "shared_with")
-            return self._json([{**{f: a[f] for f in fields}, "quiet": bool(Uninstaller.quiet_command(a))}
+            return self._json([{**{f: a[f] for f in fields}, "quiet": bool(Uninstaller.quiet_command(a)),
+                                "icon": a.get("icon", ""), "family": a.get("family", "")}
                                for a in inventory.items])
         return self._json({"error": "not found"}, 404)
 
@@ -629,6 +654,7 @@ def main():
     parser.add_argument("--uninstall", action="store_true", help="remove the installed app (asks first)")
     parser.add_argument("--quiet", action="store_true", help="with --uninstall: no questions, keep the data")
     parser.add_argument("--monitor", action="store_true", help="show the performance monitor bar")
+    parser.add_argument("--fan", choices=("toggle", "max-on", "max-off", "read"), help=argparse.SUPPRESS)  # HP Max fan
     parser.add_argument("--reattach", action="store_true", help=argparse.SUPPRESS)  # after an update
     parser.add_argument("--analyze", metavar="FOLDER", help="open Disk usage and scan this folder (Explorer's right-click)")
     args = parser.parse_args()
@@ -637,6 +663,9 @@ def main():
             sys.exit("--uninstall works only for the installed Clearspace.exe")
         from clearspace.setup import selfinstall
         sys.exit(selfinstall.uninstall(sys.executable, quiet=args.quiet)[0])
+    if args.fan:  # started by the monitor with a UAC prompt
+        from clearspace.speedup import fans
+        sys.exit(fans.run_cli(args.fan))
     if args.monitor:
         sys.exit(monitor.main())
     if args.clean_safe:

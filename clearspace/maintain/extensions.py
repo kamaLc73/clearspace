@@ -81,7 +81,18 @@ def _manifest(profile_dir, setting, eid):
     msgs = _messages(folder, manifest.get("default_locale")) if folder else {}
     return {"name": _text(manifest.get("name"), msgs) or eid, "version": str(manifest.get("version") or ""),
             "about": _text(manifest.get("description"), msgs)[:300], "theme": "theme" in manifest,
-            "folder": folder}
+            "folder": folder, "icon": _icon(folder, manifest)}
+
+
+def _icon(folder, manifest):
+    """The extension's own picture (manifest "icons"), the size closest to 32 px, or ''."""
+    icons = manifest.get("icons") if isinstance(manifest.get("icons"), dict) else {}
+    sizes = sorted((int(k), v) for k, v in icons.items() if str(k).isdigit() and isinstance(v, str))
+    if not folder or not sizes:
+        return ""
+    best = min(sizes, key=lambda kv: (kv[0] < 32, abs(kv[0] - 32)))[1]
+    path = os.path.normpath(os.path.join(folder, best.lstrip("/\\")))
+    return path if path.startswith(os.path.normpath(folder)) and path.lower().endswith(".png") else ""
 
 
 def _chromium(bid, browser, user_data, forced):

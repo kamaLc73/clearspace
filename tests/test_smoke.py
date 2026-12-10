@@ -129,6 +129,14 @@ class Updates(unittest.TestCase):
 
 
 class Extras(unittest.TestCase):
+    def test_fans_send_only_known_bios_calls(self):
+        from clearspace.speedup import fans
+        self.assertEqual(sorted(fans.ALLOWED), [0x26, 0x27, 0x2D])  # read speeds, read and set Max fan
+        with self.assertRaises(KeyError):
+            fans._call(0x28)  # anything else is refused before PowerShell runs
+        self.assertEqual(fans.run_cli("nothing"), 2)
+        self.assertIn(fans.power_mode(), (None, "quiet", "balanced", "performance"))
+
     def test_right_click_path(self):
         from clearspace.setup import shellmenu
         self.assertEqual(shellmenu.clean_path('C:"'), "C:\\")

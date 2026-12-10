@@ -9,4 +9,4 @@
   server.py  the local web server behind the interface, and the command line
   web/       the interface (HTML, CSS, JavaScript)
 """
-__version__ = "1.3.3"
+__version__ = "1.3.4"

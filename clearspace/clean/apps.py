@@ -25,6 +25,7 @@ import winreg
 from concurrent.futures import ThreadPoolExecutor
 
 from clearspace.core import cleaner
+from clearspace.core import icons
 from clearspace.core import winapi
 
 UNINSTALL_KEY = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -131,6 +132,27 @@ def _guess_location(vals):
     return ""
 
 
+def _icon_source(vals):
+    """Where the program's icon is: its DisplayIcon, else its uninstaller (most carry the program's icon)."""
+    icon = vals.get("DisplayIcon")
+    if isinstance(icon, str) and icon.strip():
+        return os.path.expandvars(icon.strip())
+    exe = split_command(str(vals.get("UninstallString") or ""))[0] if vals.get("UninstallString") else ""
+    return "" if not exe or os.path.basename(exe).lower() in ("msiexec.exe", "rundll32.exe") else exe
+
+
+def _main_exe(folder):
+    """A program file in the install folder (or its bin folder), for the icon when none is recorded."""
+    for d in (folder, os.path.join(folder, "bin")) if folder else ():
+        try:
+            exes = sorted(n for n in os.listdir(d) if n.lower().endswith(".exe") and not n.lower().startswith(("unins", "uninst", "setup", "update")))
+        except OSError:
+            continue
+        if exes:
+            return os.path.join(d, exes[0])
+    return ""
+
+
 def read_programs():
     """Desktop programs from the Uninstall registry keys."""
     out, seen = [], set()
@@ -163,7 +185,7 @@ def read_programs():
                     loc_src = "guessed" if loc else ""
                 est = vals.get("EstimatedSize")
                 out.append({
-                    "key": f"{tag}\\{sub}", "kind": "program", "name": name,
+                    "key": f"{tag}\\{sub}", "kind": "program", "name": name, "icon": _icon_source(vals) or _main_exe(loc),
                     "publisher": str(vals.get("Publisher") or "").strip(), "version": version,
                     "location": loc, "loc_src": loc_src,
                     "reported": int(est) * 1024 if isinstance(est, int) and est > 0 else 0,
@@ -373,6 +395,7 @@ class Inventory:
                 loc = s.get("loc") or ""
                 store.append({
                     "key": "appx\\" + s["full"], "kind": "store", "full": s["full"], "family": s["family"],
+                    "icon": icons.store_logo(loc),
                     "name": start_names.get(s["family"].lower()) or s["name"], "publisher": _publisher_name(s.get("publisher")),
                     "version": s.get("version", ""), "location": loc, "loc_src": "package" if loc else "",
                     "reported": 0, "installed": os.path.getctime(loc) if loc and os.path.isdir(loc) else 0,
