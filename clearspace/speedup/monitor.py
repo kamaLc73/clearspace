@@ -714,6 +714,8 @@ class Bar:
             self.max_fan.bind("<Button-1>", lambda e: self._toggle_max_fan())
             self.fan_rpm = tk.Label(line, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="e")
             self.fan_rpm.pack(side="right", padx=(0, p(10)))
+            self.fan_rpm.bind("<Button-1>", lambda e: self._watch_fans())
+            self.fan_watch_asked = 0.0
             self._show_max_fan(fans.last())
             row += 1
         links = tk.Frame(body, bg=BG)
@@ -1044,22 +1046,40 @@ class Bar:
         on = bool(state and state.get("max"))
         self.max_fan.configure(text="Max fan: On" if on else "Max fan: Off" if state else "Max fan",
                                bg=CHIP_ON if on else CHIP, fg=TEXT if on else MUTED)
-        rpm = (state or {}).get("rpm") or []
-        self.fan_rpm.configure(text=" · ".join(f"{r:,} RPM" for r in rpm) if rpm else "")
+        rpm = fans.speeds(state)
+        if rpm:  # read in the last few seconds
+            self.fan_rpm.configure(text=" · ".join(f"{r:,} RPM" for r in rpm), fg=TEXT, cursor="")
+        elif time.time() - self.fan_watch_asked < 20:
+            self.fan_rpm.configure(text="Reading fan speeds…", fg=MUTED, cursor="")
+        else:  # only an administrator can ask HP's BIOS
+            self.fan_rpm.configure(text="Show speeds", fg=ACCENT, cursor="hand2")
+
+    def _elevated_fan(self, params):
+        """Run Clearspace --fan ... with a UAC prompt (HP's BIOS answers administrators only)."""
+        if cleaner.FROZEN:
+            exe = sys.executable
+        else:
+            exe = sys.executable.replace("pythonw.exe", "python.exe")
+            params = f'"{os.path.join(cleaner.ROOT, "app.py")}" {params}'
+        self._front()
+        return winapi.start_elevated(exe, params)
+
+    def _watch_fans(self):
+        """Live fan speeds until the monitor closes: one prompt, then a reader asks the BIOS every 3 seconds."""
+        if fans.speeds(fans.last()) or time.time() - self.fan_watch_asked < 20:
+            return
+        if self._elevated_fan(f"--fan watch --parent {os.getpid()}") is None:
+            return  # the user said no to the prompt
+        self.fan_watch_asked = time.time()
+        self._show_max_fan(fans.last())
 
     def _toggle_max_fan(self):
         """Max fan on or off: Clearspace asks for administrator rights (the BIOS needs them), sets it and
         reads it back."""
         if self.fan_job:
             return
-        action = "toggle"  # decided by the elevated call, from what the BIOS says right then
-        if cleaner.FROZEN:
-            exe, params = sys.executable, f"--fan {action}"
-        else:
-            exe = sys.executable.replace("pythonw.exe", "python.exe")
-            params = f'"{os.path.join(cleaner.ROOT, "app.py")}" --fan {action}'
-        self._front()
-        job = winapi.start_elevated(exe, params)
+        # on or off is decided by the elevated call, from what the BIOS says right then
+        job = self._elevated_fan("--fan toggle")
         if job is None:
             return  # the user said no to the prompt
         self.fan_job = (job, time.time())

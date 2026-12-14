@@ -100,8 +100,61 @@ def last(max_age=120):
         return None
 
 
-def run_cli(action):
-    """Clearspace.exe --fan toggle | max-on | max-off | read (started with a UAC prompt by the monitor).
+# Live speeds: one PowerShell (run as administrator) asks the BIOS every 3 seconds, with the same two
+# read-only calls as hp_read (0x26 Max fan, 0x2D speeds), and writes STATE. It ends with its parent.
+PS_WATCH = r"""
+$ErrorActionPreference = 'Stop'
+$parent = %(parent)d; $path = '%(path)s'
+$bios = Get-CimInstance -Namespace root/wmi -ClassName hpqBIntM
+function Ask([uint32]$query) {
+  $in = New-CimInstance -Namespace root/wmi -ClassName hpqBDataIn -ClientOnly -Property @{
+    Sign = [byte[]](0x53, 0x45, 0x43, 0x55); Command = [uint32]0x20008; CommandType = $query
+    Size = [uint32]4; hpqBData = [byte[]](0, 0, 0, 0) }
+  $r = Invoke-CimMethod -InputObject $bios -MethodName hpqBIOSInt128 -Arguments @{ InData = [CimInstance]$in }
+  if ($r.OutData.rwReturnCode -ne 0) { return $null }
+  return ,@($r.OutData.Data | Select-Object -First 4)
+}
+while (Get-Process -Id $parent -ErrorAction SilentlyContinue) {
+  try {
+    $flag = Ask 0x26
+    $speeds = Ask 0x2D
+    if ($null -ne $flag) {
+      $rpm = @($speeds | Select-Object -First 2 | Where-Object { $_ -gt 0 } | ForEach-Object { [int]$_ * 100 })
+      $at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000
+      $json = @{ max = [bool]$flag[0]; rpm = $rpm; at = $at; live = $true } | ConvertTo-Json -Compress
+      [IO.File]::WriteAllText("$path.tmp", $json)
+      Move-Item -LiteralPath "$path.tmp" -Destination $path -Force
+    }
+  } catch {}
+  Start-Sleep -Seconds 3
+}
+"""
+
+
+def start_watch(parent):
+    """Start the live speed reader for as long as process `parent` runs. Needs administrator rights:
+    without them the BIOS refuses and the reader stops at once."""
+    script = PS_WATCH % {"parent": int(parent), "path": STATE.replace("'", "''")}
+    try:
+        # It outlives the process that starts it (Windows doesn't end children). Not DETACHED_PROCESS:
+        # PowerShell without a console exits at once.
+        subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                         creationflags=NO_WINDOW | 0x00000200, close_fds=True,  # its own process group
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except OSError:
+        return False
+
+
+def speeds(state, max_age=10):
+    """The fan speeds in a state, if they were read in the last few seconds."""
+    if not state or not 0 <= time.time() - float(state.get("at") or 0) <= max_age:
+        return []
+    return [int(r) for r in state.get("rpm") or [] if r]
+
+
+def run_cli(action, parent=0):
+    """Clearspace.exe --fan toggle | max-on | max-off | read | watch (started with a UAC prompt by the monitor).
     toggle reads Max fan first: HP's own OMEN service can change it at any time."""
     if action == "toggle":
         now = hp_read()
@@ -112,6 +165,8 @@ def run_cli(action):
             save(state)
     elif action in ("max-on", "max-off"):
         state = hp_set_max(action == "max-on")
+    elif action == "watch":
+        return 0 if parent and start_watch(parent) else 1
     else:
         return 2
     return 0 if state is not None else 1

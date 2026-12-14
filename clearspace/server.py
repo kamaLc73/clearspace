@@ -599,6 +599,13 @@ def _scale_flags():
     return [f"--force-device-scale-factor={round(system * extra, 3)}"]
 
 
+def read_fans_while_open():
+    """Clearspace opened as administrator on an HP OMEN / Victus: keep the monitor's fan speeds live."""
+    from clearspace.speedup import fans
+    if winapi.is_admin() and fans.hp_gaming():
+        threading.Thread(target=fans.start_watch, args=(os.getpid(),), daemon=True).start()
+
+
 def window_profile():
     # A separate profile keeps the window apart from the user's own Edge windows and settings.
     return os.path.join(cleaner.APP_DATA, "window-admin" if winapi.is_admin() else "window")
@@ -707,7 +714,8 @@ def main():
     parser.add_argument("--uninstall", action="store_true", help="remove the installed app (asks first)")
     parser.add_argument("--quiet", action="store_true", help="with --uninstall: no questions, keep the data")
     parser.add_argument("--monitor", action="store_true", help="show the performance monitor bar")
-    parser.add_argument("--fan", choices=("toggle", "max-on", "max-off", "read"), help=argparse.SUPPRESS)  # HP Max fan
+    parser.add_argument("--fan", choices=("toggle", "max-on", "max-off", "read", "watch"), help=argparse.SUPPRESS)  # HP fans
+    parser.add_argument("--parent", type=int, default=0, help=argparse.SUPPRESS)  # --fan watch: until it ends
     parser.add_argument("--reattach", action="store_true", help=argparse.SUPPRESS)  # after an update
     parser.add_argument("--restart-window", action="store_true", help=argparse.SUPPRESS)  # new text size
     parser.add_argument("--analyze", metavar="FOLDER", help="open Disk usage and scan this folder (Explorer's right-click)")
@@ -719,7 +727,7 @@ def main():
         sys.exit(selfinstall.uninstall(sys.executable, quiet=args.quiet)[0])
     if args.fan:  # started by the monitor with a UAC prompt
         from clearspace.speedup import fans
-        sys.exit(fans.run_cli(args.fan))
+        sys.exit(fans.run_cli(args.fan, args.parent))
     if args.monitor:
         sys.exit(monitor.main())
     if args.clean_safe:
@@ -752,6 +760,7 @@ def main():
         if server is None:
             return
         server.window = True
+        read_fans_while_open()
         threading.Thread(target=watch_window, args=(None, server), daemon=True).start()
         try:
             server.serve_forever()
@@ -777,6 +786,7 @@ def main():
             return
         server = Server(("127.0.0.1", 0), Handler)  # port taken by something else
     server.window = window
+    read_fans_while_open()
     url = f"http://127.0.0.1:{server.server_port}/"
     print(f"Clearspace running at {url}  (admin: {winapi.is_admin()})  Ctrl+C to stop")
     if window:
