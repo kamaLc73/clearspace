@@ -15,13 +15,13 @@ New to cleaning a PC? Read the [beginner guide](docs/GUIDE.md).
 ## Features
 
 - Disk usage: folder sizes, largest files, file types
-- Clean junk, browsers, Windows Update files, duplicates and program leftovers
+- Clean junk, browsers, duplicates and program leftovers
 - Uninstall programs, manage startup programs
-- Software and driver updates, including graphics drivers (NVIDIA, AMD, Intel)
+- Software updates, and a driver updater: every device is checked against the Microsoft Update Catalog; newer drivers install after a restore point and a backup of the old one
 - Windows repair tools
 - "Analyze with Clearspace" when you right-click a folder or drive in Explorer
 - Updates itself: Help › Check for updates
-- Performance monitor on the desktop: RAM, CPU, disk, CPU and GPU temperature, network, the programs using the most, fan modes (and Max fan on HP OMEN / Victus), and a Free up RAM button. It keeps running after you close the app.
+- Performance monitor on the desktop: RAM, CPU, disk, CPU and GPU temperature, network, the programs using the most, Max fan on HP OMEN / Victus, and a Free up RAM button. It keeps running after you close the app.
 
 <img src="docs/screenshots/monitor.png" alt="Performance monitor bar with its details open" width="342">
 

@@ -203,8 +203,6 @@ function go(view) {
   if (view === "apps" && !progs.polling) pollApps();
   if (view === "browsers" && !br.data) loadBrowsers();
   if (view === "startup" && !su.data) loadStartup();
-  if (view === "winupdate" && !wu.polling) loadWinupdate();
-  if (view === "sysfiles" && !sf.polling) loadSysfiles();
   onView[view]?.();
 }
 const onView = {}, onRefresh = {};  // filled by maint.js
@@ -218,8 +216,6 @@ function refresh() {
   else if (current === "apps") refreshApps();
   else if (current === "browsers") loadBrowsers();
   else if (current === "startup") loadStartup();
-  else if (current === "winupdate" && !wu.polling) loadWinupdate();
-  else if (current === "sysfiles" && !sf.polling) { sf.hibTouched = sf.pfTouched = false; loadSysfiles(); }
   else if (current === "log") loadLog();
   else onRefresh[current]?.();
 }
@@ -1024,112 +1020,6 @@ $("#br-clean").onclick = async () => {
   } catch (e) { fail("Cleaning failed", e); updateBrSel(); }
 };
 
-// ================================================================== hibernation and page file
-const sf = { data: null, polling: false };
-async function loadSysfiles() {
-  try { sf.data = await api("sysfiles"); } catch (e) { return fail("Cannot read hibernation and page file settings", e); }
-  renderSysfiles();
-  if (sf.data.job.state === "running" && !sf.polling) pollSysfiles();
-}
-function renderSysfiles() {
-  const d = sf.data, h = d.hibernation, p = d.pagefile;
-  const kv = rows => rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
-  $("#sf-hib").innerHTML = kv([
-    ["Size on disk", h.size ? fmt(h.size) : "None"],
-    ["Hibernation", h.enabled ? `On, ${h.type || "default"} file` : "Off"],
-    ["Fast Startup", h.fast_startup ? "On" : "Off"],
-    ["Memory (RAM)", fmt(d.ram)],
-  ]);
-  const cur = !h.enabled ? "off" : h.type || "full";
-  const est = { off: 0, reduced: d.ram * 0.2, full: d.ram * 0.4 };
-  const notes = {
-    off: `frees ${h.size ? fmt(h.size) : "nothing now"}. Hibernate and Fast Startup are not available.`,
-    reduced: `about ${fmt(est.reduced)}. Enough for Fast Startup; Hibernate is not available.`,
-    full: `about ${fmt(est.full)}. Hibernate and Fast Startup both work.`,
-  };
-  $$("#sf-hib-choices label").forEach(l => {
-    const r = $("input", l), v = r.value;
-    $("[data-note]", l).textContent = notes[v];
-    l.classList.toggle("current", v === cur);
-    if (!sf.hibTouched) r.checked = v === cur;
-  });
-  const curPf = p.current.map(c => `${c.drive} ${fmt(c.size)}`).join(", ") || "None";
-  const setting = { auto: "Windows manages the size on all drives", system: "Size managed by Windows on " + p.settings.map(s => s.drive).join(", "),
-    custom: p.settings.map(s => `${s.drive} ${num(s.initial_mb)} to ${num(s.max_mb)} MB`).join(", "), none: "No page file" }[p.mode];
-  $("#sf-pf").innerHTML = kv([["Size on disk", esc(curPf)], ["Setting", esc(setting)], [`Free on ${d.system_drive}`, fmt(d.system_free)]]);
-  $$(".sf-drive").forEach(e => e.textContent = d.system_drive);
-  const pfCur = p.mode === "custom" ? "custom" : p.mode === "auto" || p.mode === "system" ? "auto" : "";
-  $$('input[name="pf"]').forEach(r => { r.closest("label").classList.toggle("current", r.value === pfCur); if (!sf.pfTouched) r.checked = r.value === pfCur; });
-  if (!sf.pfTouched) {
-    const c = p.mode === "custom" && p.settings.find(s => s.drive === d.system_drive);
-    $("#sf-min").value = c ? c.initial_mb : 4096;
-    $("#sf-max").value = c ? c.max_mb : Math.max(4096, Math.round(d.ram / 2 ** 30) * 1024);
-  }
-  updateSysfilesButtons();
-}
-function updateSysfilesButtons() {
-  if (!sf.data) return;
-  const running = sf.data.job.state === "running";
-  const hib = $('input[name="hib"]:checked')?.value;
-  const cur = !sf.data.hibernation.enabled ? "off" : sf.data.hibernation.type || "full";
-  $("#sf-hib-apply").disabled = running || !hib || hib === cur;
-  const pf = $('input[name="pf"]:checked')?.value, p = sf.data.pagefile;
-  const same = pf === "auto" ? p.mode === "auto" || p.mode === "system"
-    : p.mode === "custom" && p.settings.some(x => x.initial_mb === +$("#sf-min").value && x.max_mb === +$("#sf-max").value);
-  $("#sf-pf-apply").disabled = running || !pf || same;
-}
-$$('input[name="hib"]').forEach(r => r.onchange = () => { sf.hibTouched = true; updateSysfilesButtons(); });
-$$('input[name="pf"]').forEach(r => r.onchange = () => { sf.pfTouched = true; updateSysfilesButtons(); });
-["#sf-min", "#sf-max"].forEach(id => $(id).oninput = () => { sf.pfTouched = true; $('input[name="pf"][value="custom"]').checked = true; updateSysfilesButtons(); });
-$("#sf-refresh").onclick = () => { sf.hibTouched = sf.pfTouched = false; loadSysfiles(); };
-async function pollSysfiles() {
-  sf.polling = true;
-  $("#sf-progress").classList.remove("hidden");
-  for (;;) {
-    let s;
-    try { s = await api("sysfiles"); } catch (e) { sf.polling = false; return fail("Lost connection", e); }
-    sf.data = s;
-    $("#sf-text").textContent = s.job.message;
-    if (s.job.state !== "running") break;
-    updateSysfilesButtons();
-    await new Promise(ok => setTimeout(ok, 800));
-  }
-  sf.polling = false;
-  $("#sf-progress").classList.add("hidden");
-  sf.hibTouched = sf.pfTouched = false;
-  renderSysfiles();
-  status(sf.data.job.message);
-  message(sf.data.job.what === "pagefile" ? "Page file" : "Hibernation", `<p>${esc(sf.data.job.message)}</p>`);
-  loadSystem();
-}
-async function startSysfileJob(route, body, title, text) {
-  const ok = await dialog({ title, body: `<p>${text}</p><p class="muted">Windows will ask for administrator permission.</p>`, ok: "Apply" });
-  if (!ok) return;
-  try { await api(route, body); } catch (e) { return fail("Cannot apply", e); }
-  sf.data.job.state = "running";
-  updateSysfilesButtons();
-  if (!sf.polling) pollSysfiles();
-}
-$("#sf-hib-apply").onclick = () => {
-  const mode = $('input[name="hib"]:checked').value;
-  const text = { off: "Turn hibernation off. hiberfil.sys is removed; Hibernate and Fast Startup stop working.",
-    reduced: "Use a reduced hibernation file. Fast Startup keeps working; Hibernate is not available.",
-    full: "Use a full hibernation file. Hibernate and Fast Startup both work." }[mode];
-  startSysfileJob("sysfiles/hibernation", { mode }, "Hibernation", esc(text));
-};
-$("#sf-pf-apply").onclick = () => {
-  const mode = $('input[name="pf"]:checked').value;
-  const initial = +$("#sf-min").value, max = +$("#sf-max").value, min = sf.data.pagefile.min_mb;
-  if (mode === "custom") {
-    if (!(initial >= min)) return message("Page file", `<p>The initial size must be at least ${num(min)} MB.</p>`);
-    if (!(max >= initial)) return message("Page file", "<p>The maximum size must be at least the initial size.</p>");
-  }
-  const text = mode === "auto" ? "Let Windows manage the page file size."
-    : `Set the page file on ${esc(sf.data.system_drive)} to ${num(initial)} to ${num(max)} MB.` +
-      (max * 2 ** 20 < sf.data.ram ? " This is less than the RAM: if programs use a lot of memory, they can close with out-of-memory errors." : "");
-  startSysfileJob("sysfiles/pagefile", { mode, initial_mb: initial, max_mb: max }, "Page file", text + " The change applies after a restart.");
-};
-
 // ================================================================== scheduled cleaning
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 async function loadSchedule() {
@@ -1343,86 +1233,6 @@ $("#su-unmark").onclick = () => { su.marked.clear(); renderStartup(); selectStar
 $("#su-show").onchange = renderStartup;
 $("#su-kind").onchange = renderStartup;
 $("#su-refresh").onclick = loadStartup;
-
-// ================================================================== windows update files
-const wu = { data: null, polling: false };
-async function loadWinupdate() {
-  try { wu.data = await api("winupdate"); } catch (e) { return fail("Cannot read Windows Update files", e); }
-  renderWinupdate();
-  if (wu.data.job.state === "running" && !wu.polling) pollWinupdate();
-}
-function renderWinupdate() {
-  const d = wu.data, a = d.analysis, job = d.job;
-  const kv = rows => rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
-  const auto = d.auto_cleanup ? `${date(d.auto_cleanup)}, by Windows when the PC was idle` : "Unknown";
-  $("#wu-store").innerHTML = a ? kv([
-    ["Size shown by Explorer", fmt(a.explorer_size)],
-    ["Actual size", fmt(a.actual_size)],
-    ["Shared with Windows (needed)", fmt(a.shared)],
-    ["Old versions and disabled features", fmt(a.backups)],
-    ["Cache and temporary data", fmt(a.cache)],
-    ["Old update packages DISM can remove", num(a.reclaimable)],
-    ["Last cleanup", esc((a.last_cleanup || "Never").slice(0, 16))],
-    ["Last automatic cleanup", esc(auto)],
-  ]) + `<tr><td colspan="2" class="muted">Measured ${date(a.at)} ${new Date(a.at * 1000).toTimeString().slice(0, 5)}</td></tr>`
-    : `<tr><td>Not measured yet. Analyze can take 5 to 15 minutes.</td></tr><tr><td class="muted">Last automatic cleanup: ${esc(auto)}</td></tr>`;
-  $("#wu-advice").textContent = !a ? "" : a.reclaimable || a.recommended
-    ? `DISM recommends a cleanup: ${plural(a.reclaimable, "old update package")} can be removed.`
-    : "DISM does not recommend a cleanup now. Old versions are kept for a while after each update so it can be uninstalled.";
-  $("#wu-other").innerHTML = d.other.map(o => `<tr><td>${esc(o.name)}</td><td class="num nowrap">${
-    o.size === null ? "" : o.partial ? (o.size ? `at least ${fmt(o.size)}` : "Needs administrator") : fmt(o.size)}</td>
-    <td class="muted">${esc(o.description)}</td></tr>`).join("");
-  const running = job.state === "running";
-  $("#wu-analyze").disabled = running;
-  $("#wu-clean").disabled = running;
-  $("#wu-progress").classList.toggle("hidden", !running);
-  if (running) $("#wu-text").textContent = `${job.stage}${job.percent ? `: ${job.percent.toFixed(0)}%` : ""}` +
-    (job.percent >= 95 ? ". The last step often takes several minutes." : "") +
-    (job.action === "clean" ? " Keep the PC on; cleanup can take 10 to 30 minutes." : "");
-}
-async function pollWinupdate() {
-  wu.polling = true;
-  for (;;) {
-    let s;
-    try { s = await api("winupdate/status"); } catch (e) { wu.polling = false; return fail("Lost connection", e); }
-    wu.data.job = s;
-    renderWinupdate();
-    if (s.state !== "running") break;
-    status(s.stage);
-    await new Promise(ok => setTimeout(ok, 1000));
-  }
-  wu.polling = false;
-  await loadWinupdate();
-  const r = wu.data.job.result;
-  if (!r) return;
-  status(r.message, r.ok ? "" : "err");
-  if (wu.data.job.action === "clean") {
-    loadSystem();
-    message(r.ok ? "Cleanup finished" : "Cleanup did not finish",
-      `<p>${esc(r.message)}</p>${r.ok && r.freed ? `<p>Free space on the system drive grew by ${fmt(r.freed)}.</p>` : ""}`);
-  } else if (!r.ok) message("Analysis did not finish", `<p>${esc(r.message)}</p>`);
-}
-async function startWinupdate(action) {
-  const reset = $("#wu-reset").checked;
-  if (action === "clean") {
-    const ok = await dialog({
-      title: "Clean up Windows Update files",
-      body: `<p>DISM removes component versions that newer updates replaced.${reset ? "" : " Installed updates can still be uninstalled afterwards."}</p>
-        ${reset ? '<p class="warn">Installed updates become permanent: they can no longer be uninstalled.</p>' : ""}
-        <p>It can take 10 to 30 minutes and can't be stopped safely. Keep the PC on.</p>
-        <p class="muted">Windows will ask for administrator permission.</p>`,
-      ok: "Clean up", danger: reset,
-    });
-    if (!ok) return;
-  }
-  try { await api("winupdate/start", { action, reset_base: reset }); } catch (e) { return fail("Cannot start DISM", e); }
-  wu.data.job.state = "running";
-  renderWinupdate();
-  if (!wu.polling) pollWinupdate();
-}
-$("#wu-analyze").onclick = () => startWinupdate("analyze");
-$("#wu-clean").onclick = () => startWinupdate("clean");
-$("#wu-junk").onclick = () => go("junk");
 
 // ================================================================== installed programs
 const progs = { items: [], sort: { key: "size", desc: true }, polling: false, sel: null, marked: new Set() };
@@ -2131,7 +1941,7 @@ async function loadLog() {
   const tb = $("#log-table tbody");
   if (!log.length) return placeholder(tb, 5, "No changes made yet.");
   tb.innerHTML = log.map(e => {
-    const notes = [e.failed ? `${plural(e.failed, "file")} skipped` : "", e.ok === false ? "Failed" : "", e.started === false ? "Not started" : "",
+    const notes = [e.failed ? `${plural(e.failed, "file")} skipped` : "", e.ok === false ? (e.reason ? `Failed: ${e.reason}` : "Failed") : "", e.started === false ? "Not started" : "",
       e.on === true ? "On" : e.on === false ? "Off" : "", e.refused ? `${num(e.refused)} not allowed` : ""].filter(Boolean).join(", ");
     return `<tr><td class="num">${esc(e.time)}</td><td>${esc(ACTIONS[e.action] || e.action)}</td>
       <td class="ellipsis" title="${esc(e.path || "")}">${esc(e.name || e.path || e.tool || "")}</td>

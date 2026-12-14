@@ -20,6 +20,21 @@ from clearspace.core import tasks
 from clearspace.core import winapi
 
 FLAGS = "--accept-source-agreements --disable-interactivity"
+# winget's codes for the failures seen most (winget error <code> lists them all), in plain words.
+WINGET_ERRORS = {
+    0x8A150011: "The maker changed its installer, so it no longer matches winget's record. Update it from "
+                "the program itself, or try again in a few days.",
+    0x8A150049: "Its installer stopped with an error. Close the program (and its tray icon) and try again.",
+    0x8A150006: "Its installer could not run or download. Try again later.",
+    0x8A15002B: "Windows has no update that applies to this copy.",
+    0x8A15008E: "The new version installs a different way. Uninstall it, then install it again.",
+    0x8A150114: "Its installer cannot update an existing copy. Update it from the program itself.",
+    0x8A150030: "Its old version could not be removed first.",
+    0x8A15007D: "It is installed for your account only, and Windows does not let an administrator update it. "
+                "Open Clearspace without administrator rights and update it there.",
+    0x8A150056: "The program is running. Close it and try again.",
+    0x8A15010D: "Another installation is running. Wait for it to end and try again.",
+}
 IGNORE_FILE = os.path.join(cleaner.DATA_DIR, "ignored_updates.json")
 WINGET_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_\-]*\.[A-Za-z0-9+_\-]+$")
 STORE_ID = re.compile(r"^[0-9A-Z]{12}$")
@@ -322,11 +337,13 @@ class Software:
                     code, text = tasks.run(f'"{exe}" {how} --id {pid} --exact --silent '
                                            f"--accept-package-agreements {FLAGS}", on_poll=progress)
                     ok = code == 0
-                    message = "Done." if ok else (tasks.tail(text, 2) or f"winget stopped with code {code:#x}.")
+                    message = "Done." if ok else WINGET_ERRORS.get(code & 0xFFFFFFFF) or (
+                        tasks.tail(text, 2) or f"winget stopped with code {code & 0xFFFFFFFF:#x}.")
             except PermissionError as e:
                 ok, message = False, str(e)
             results.append({"id": pid, "name": name, "ok": ok, "message": message})
-            cleaner.log_action("software", name=f"{'Updated' if how == 'upgrade' else 'Installed'}: {name}", ok=ok)
+            cleaner.log_action("software", name=f"{'Updated' if how == 'upgrade' else 'Installed'}: {name}", ok=ok,
+                               **({} if ok else {"reason": message[:300]}))
         job.stage, job.percent = "Checking again", 100
         self._check(job)
         return {"ok": all(r["ok"] for r in results), "results": results}

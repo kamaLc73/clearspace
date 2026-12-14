@@ -58,7 +58,7 @@ function markList(o) {
     const list = o.filter ? L.items.filter(o.filter) : L.items;
     if (o.sum) $(o.sum).textContent = L.loaded ? o.summary(list) : "";
     if (!list.length) {
-      placeholder(tb, o.cols, L.loaded ? o.empty : o.idle);
+      placeholder(tb, o.cols, L.loaded ? (typeof o.empty === "function" ? o.empty() : o.empty) : o.idle);
       L.update();
       return restoreFocus(o.view);
     }
@@ -420,18 +420,19 @@ onRefresh.software = () => loadSoftware(false);
 const dr = { tab: "dr-updates", loaded: {}, status: null, busy: {} };
 const isFirmware = u => /firmware|bios|uefi/i.test(`${u.title} ${u.cls}`);
 const drUpdates = markList({
-  view: "drivers-updates", table: "dr-up-table", cols: 6, sort: { key: "title", desc: false },
-  key: u => u.id,
-  idle: "Press Search Windows Update. It takes a minute or two.",
-  empty: "Windows Update has no driver updates for this PC.",
+  view: "drivers-updates", table: "dr-up-table", cols: 6, sort: { key: "name", desc: false },
+  key: u => u.device_id,
+  idle: "Press Scan for driver updates. It takes under a minute.",
+  empty: () => dr.status?.missed
+    ? `No newer drivers found for ${plural(dr.status.checked, "device")}. ${plural(dr.status.missed, "device")} could not be checked: the catalog was busy. Scan again in a few minutes.`
+    : `All drivers are up to date (${plural(dr.status?.checked || 0, "device")} checked).`,
   sel: "#dr-up-sel", btn: "#dr-up-install", details: "#dr-up-details",
   selText: m => `${plural(m.length, "driver")} marked, ${fmt(m.reduce((s, u) => s + u.size, 0))}`,
-  canMark: u => u.eula,
-  row: u => `<td title="${esc(u.title)}">${esc(u.title)}${isFirmware(u) ? ' <span class="warn-text">firmware</span>' : ""}</td>
-    <td>${esc(u.cls)}</td><td>${esc(u.provider)}</td><td class="num">${esc(u.date)}</td><td class="num">${fmt(u.size)}</td>`,
-  describe: u => `<b>${esc(u.title)}</b>\n${esc(u.provider)} ${esc(u.model)}, ${esc(u.date)}. Hardware ID <span class="mono">${esc(u.hwid)}</span>` +
-    (isFirmware(u) ? "\nThis updates the firmware (BIOS) of the PC or a part. Keep a laptop plugged in and don't turn the PC off while it installs." : "") +
-    (u.eula ? "" : "\nIt has a license to accept: install it from Settings > Windows Update > Advanced options > Optional updates."),
+  row: u => `<td title="${esc(u.name)}">${esc(u.name)}${isFirmware(u) ? ' <span class="warn-text">firmware</span>' : ""}</td>
+    <td>${esc(u.cls)}</td><td class="num muted">${esc(u.installed)} <small>${esc(u.installed_date)}</small></td>
+    <td class="num">${esc(u.version)} <small>${esc(u.date)}</small></td><td class="num">${fmt(u.size)}</td>`,
+  describe: u => `<b>${esc(u.name)}</b>\nNew: ${esc(u.title)} (${esc(u.version)}, ${esc(u.date)}).\nInstalled now: ${esc(u.provider)} ${esc(u.installed)}, ${esc(u.installed_date)}. Hardware ID <span class="mono">${esc(u.hwid)}</span>` +
+    (isFirmware(u) ? "\nThis updates the firmware (BIOS) of the PC or a part. Keep a laptop plugged in and don't turn the PC off while it installs." : ""),
 });
 function drStatus(s) {
   dr.status = s;
@@ -469,29 +470,30 @@ const drOutcome = async (title, job) => {
   if (r.results) await message(title, resultList(r.results) + (r.reboot ? "<p>Restart Windows to finish.</p>" : ""));
   else if (r.message) await message(title, `<p>${esc(r.message)}</p>`);
 };
-$("#dr-search").onclick = async () => {
+async function drScan() {
   await drSearch();
   const r = dr.status?.jobs.updates.result;
-  if (r && r.ok === false) return message("Windows Update", `<p>${esc(r.message)}</p>`);
-  status(`Windows Update offers ${plural((dr.status?.updates || []).length, "driver")}`);
-};
+  if (r && r.ok === false) return message("Driver updates", `<p>${esc(r.message)}</p>`);
+  const n = (dr.status?.updates || []).length;
+  status(n ? `${plural(n, "driver update")} found` : `All drivers are up to date (${plural(dr.status?.checked || 0, "device")} checked)`);
+}
+$("#dr-search").onclick = drScan;
 $("#dr-up-install").onclick = async () => {
   const m = drUpdates.markedItems();
   const fw = m.filter(isFirmware);
   const ok = await dialog({
     title: `Install ${plural(m.length, "driver")}`,
-    body: `${listOf(m, u => u.title)}
-      <p>Windows Update downloads and installs them. Windows asks for administrator permission. A restart may be needed.</p>
-      ${fw.length ? '<p class="warn">Firmware (BIOS) update: keep a laptop plugged in and don\'t turn the PC off until it is done. The PC may restart more than once.</p>' : ""}
-      <p class="muted">Create a restore point first (Repair Windows) if you want a way back.</p>`,
-    ok: "Install", danger: !!fw.length,
+    body: `${listOf(m, u => `${u.name}: ${u.installed} to ${u.version}`)}
+      <p>Clearspace downloads them from Microsoft, makes a restore point, saves a copy of each driver in use, then installs the new ones. Windows asks for administrator permission. A restart may be needed.</p>
+      ${fw.length ? '<p class="warn">Firmware (BIOS) update: keep a laptop plugged in and don\'t turn the PC off until it is done. The PC may restart more than once.</p>' : ""}`,
+    ok: "Update", danger: !!fw.length,
   });
   if (!ok) return;
-  try { await api("drivers/install", { ids: m.map(u => u.id) }); } catch (e) { return fail("Cannot install", e); }
+  try { await api("drivers/install", { ids: m.map(u => u.device_id) }); } catch (e) { return fail("Cannot install", e); }
   const job = await drFollow("updates");
-  const done = new Set((job?.result?.results || []).filter(r => r.ok).map(r => r.name));
-  drUpdates.set(drUpdates.items.filter(u => !done.has(u.title)));
-  await drOutcome("Driver install finished", job);
+  const r = job?.result;
+  await drOutcome("Driver update finished", job);
+  if (r?.restore_point) status(`No restore point was made: ${r.restore_point}`);
 };
 
 // problems
@@ -710,6 +712,7 @@ onView.drivers = async () => {
   showGhosts();
   const running = Object.entries(dr.status.jobs).find(([, j]) => j.state === "running");
   if (running) drFollow(running[0]);
+  else if (!dr.status.updates) drScan();  // like a driver updater app: check as soon as Drivers opens
 };
 onRefresh.drivers = () => {
   if (dr.tab === "dr-problems") loadProblems();

@@ -72,7 +72,7 @@ class Api(unittest.TestCase):
         self.assertEqual(e.exception.code, 403)
 
     def test_read_only_routes(self):
-        for route in ("ping", "system", "scan/status", "log", "schedule", "sysfiles", "monitor"):
+        for route in ("ping", "system", "scan/status", "log", "schedule", "monitor"):
             with self.subTest(route=route):
                 self.assertIsInstance(self.get(route), (dict, list))
         self.assertEqual(self.get("system")["version"], clearspace.__version__)
@@ -135,7 +135,24 @@ class Extras(unittest.TestCase):
         with self.assertRaises(KeyError):
             fans._call(0x28)  # anything else is refused before PowerShell runs
         self.assertEqual(fans.run_cli("nothing"), 2)
-        self.assertIn(fans.power_mode(), (None, "quiet", "balanced", "performance"))
+
+    def test_driver_updates_offer_only_newer_drivers(self):
+        from clearspace.maintain import drivers
+        dev = {"version": "6.0.9900.1", "date": "2026-01-10"}
+        rows = [{"version": "6.0.9800.1", "date": "2026-03-01"},   # lower version
+                {"version": "6.0.10016.1", "date": "2025-12-01"},  # higher version but older
+                {"version": "6.0.10016.1", "date": "2026-07-13"},  # the one to offer
+                {"version": "6.0", "date": "2026-08-01"}]          # another numbering
+        self.assertEqual(drivers._newest(dev, rows), rows[2])
+        self.assertIsNone(drivers._newest({"version": "7.0.0.1", "date": "2026-09-01"}, rows))
+        fits = lambda prod, cls="Drivers (Audio)": drivers._fits_this_pc({"products": prod, "classification": cls})
+        self.assertTrue(fits("Windows 11 Client, version 24H2 and later, Servicing Drivers"))
+        self.assertFalse(fits("Windows 11 Client, version 24H2 and later, Servicing Drivers ARM64"))
+        self.assertFalse(fits("Windows Server 2022", "Drivers (Other Hardware)"))
+        self.assertFalse(fits("Windows 11", "Security Updates"))
+        self.assertTrue(drivers.GENERIC_ID.match(r"ACPI\PNP0C0A"))
+        self.assertFalse(drivers.GENERIC_ID.match(r"PCI\VEN_10DE&DEV_25A2&SUBSYS_88F8103C&REV_A1"))
+        self.assertEqual(drivers._queries(r"USB\VID_8087&PID_0026&REV_0002"), [r"USB\VID_8087&PID_0026&REV_0002", r"USB\VID_8087&PID_0026"])
 
     def test_right_click_path(self):
         from clearspace.setup import shellmenu

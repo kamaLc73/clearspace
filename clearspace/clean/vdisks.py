@@ -225,11 +225,16 @@ class Compactor:
         for i, d in enumerate(ready):
             d["before"] = winapi.size_on_disk(d["path"])
             script = os.path.join(work, f"d{i}.txt")
-            with open(script, "w", encoding="mbcs", errors="strict") as f:  # diskpart reads ANSI scripts
-                # noerr on compact: if it fails, the next line still detaches the disk.
-                f.write(f'select vdisk file="{d["path"]}"\nattach vdisk readonly\ncompact vdisk noerr\ndetach vdisk\n')
+            detach = os.path.join(work, f"d{i}-detach.txt")
+            # diskpart reads ANSI scripts. COMPACT VDISK takes no options (noerr is refused), and a failed
+            # command ends a script: detaching is a second script that runs either way.
+            with open(script, "w", encoding="mbcs", errors="strict") as f:
+                f.write(f'select vdisk file="{d["path"]}"\nattach vdisk readonly\ncompact vdisk\ndetach vdisk\n')
+            with open(detach, "w", encoding="mbcs", errors="strict") as f:
+                f.write(f'select vdisk file="{d["path"]}"\ndetach vdisk\n')
             lines.append(f'{DISKPART} /s "{script}" > "{script[:-4]}.log" 2>&1')
             lines.append(f'echo %errorlevel% > "{script[:-4]}.code"')
+            lines.append(f'{DISKPART} /s "{detach}" > nul 2>&1')
         runner = os.path.join(work, "run.cmd")
         with open(runner, "w", encoding="mbcs") as f:
             f.write("\r\n".join(lines) + "\r\n")
@@ -254,7 +259,7 @@ class Compactor:
             r = self._result(d, ok, "" if ok else (log.strip()[-600:] or "diskpart did not run"), d["before"], after)
             self.results.append(r)
             cleaner.log_action("compact", name=d["name"], path=d["path"], freed=max(d["before"] - after, 0),
-                               ok=ok)
+                               ok=ok, **({} if ok else {"reason": (log.strip().splitlines() or ["diskpart did not run"])[-1][:300]}))
         self.stage = f"Done: {sum(1 for r in self.results if r['ok'])} of {len(self.results)} disks compacted"
         self.results.sort(key=lambda r: -r["saved"])
 

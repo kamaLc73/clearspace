@@ -1,16 +1,28 @@
-"""Drivers and devices: devices with problems, driver updates from Windows Update, the driver
-store (old versions, backup, restore), devices that are no longer connected, and this PC.
+"""Drivers and devices: driver updates, devices with problems, the driver store (old versions,
+backup, restore), devices that are no longer connected, and this PC.
 
-Only official sources are used: drivers come from Windows Update, the same place Windows
-Settings gets them. Clearspace never downloads drivers from other sites.
+Driver updates work like a driver updater app: every device's hardware ID is looked up in the
+Microsoft Update Catalog (the library Windows Update installs drivers from), and a driver newer than
+the installed one (higher version, not older) is offered. Installing downloads it from Microsoft's
+download servers only, checks the file's hash, makes a restore point, backs up the driver in use,
+then installs with pnputil. Windows itself refuses drivers that are not signed.
 """
 import datetime
+import hashlib
+import html
 import json
 import os
 import re
+import shutil
 import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
 import uuid
 import winreg
+from concurrent.futures import ThreadPoolExecutor
 
 from clearspace.core import cleaner
 from clearspace.core import tasks
@@ -287,33 +299,171 @@ $nets = @(); try { $nets = @(Get-NetAdapter -Physical | ForEach-Object { @{ name
 Save @{ nets = $nets }
 """
 
-PS_WU_SEARCH = r"""
-$s = New-Object -ComObject Microsoft.Update.Session
-$r = $s.CreateUpdateSearcher().Search("IsInstalled=0 and Type='Driver'")
-Save @(foreach ($u in $r.Updates) { @{ id = [string]$u.Identity.UpdateID; title = [string]$u.Title; cls = [string]$u.DriverClass;
-  provider = [string]$u.DriverProvider; model = [string]$u.DriverModel; hwid = [string]$u.DriverHardwareID;
-  date = $(if ($u.DriverVerDate) { ([datetime]$u.DriverVerDate).ToString('yyyy-MM-dd') } else { '' });
-  size = [int64]$u.MaxDownloadSize; eula = [bool]$u.EulaAccepted; hidden = [bool]$u.IsHidden } })
+CATALOG = "https://www.catalog.update.microsoft.com/"
+DOWNLOAD_HOSTS = (".windowsupdate.com", ".microsoft.com")  # the catalog's download servers; nothing else
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Clearspace"}
+DRIVER_WORK = os.path.join(cleaner.DATA_DIR, "work", "drivers")
+DRIVER_BACKUP = os.path.join(cleaner.DATA_DIR, "backups", "drivers")
+EXPAND = os.path.join(tasks.SYS32, "expand.exe")
+CATALOG_CACHE = os.path.join(DRIVER_WORK, "catalog.json")  # each hardware ID's results, kept 12 hours
+CACHE_HOURS = 12
+
+
+class CatalogBusy(OSError):
+    """The catalog asks to wait: it allows only so many searches in a few minutes."""
+
+# Devices whose drivers come from a maker (buses Windows enumerates hardware on). Software devices,
+# volumes and the like have Windows' own drivers only.
+PS_DEVICES = r"""
+Save @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceID -match '^(PCI|HDAUDIO|INTELAUDIO|USB|ACPI)\\' -and $_.HardWareID } | ForEach-Object {
+  @{ device = [string]$_.DeviceID; name = [string]$_.DeviceName; cls = [string]$_.DeviceClass; hwid = [string]$_.HardWareID
+     version = [string]$_.DriverVersion; inf = [string]$_.InfName; provider = [string]$_.DriverProviderName
+     date = $(if ($_.DriverDate) { ([datetime]$_.DriverDate).ToString('yyyy-MM-dd') } else { '' }) } })
+"""
+PS_VERSIONS = r"""
+$ids = $env:CS_IDS -split '\|'
+Save @(Get-CimInstance Win32_PnPSignedDriver | Where-Object { $ids -contains $_.DeviceID } | ForEach-Object {
+  @{ device = [string]$_.DeviceID; version = [string]$_.DriverVersion } })
+"""
+# One elevated run: a restore point, then for each driver a backup of the one in use and the install.
+PS_DRIVER_INSTALL = r"""
+$ErrorActionPreference = 'Continue'
+$items = $env:CS_ITEMS | ConvertFrom-Json
+function Stage($t) { [IO.File]::WriteAllText($out, "STAGE:$t") }
+Stage 'Making a restore point'
+$rp = ''
+try { Checkpoint-Computer -Description 'Clearspace: before driver updates' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop } catch { $rp = $_.Exception.Message }
+$res = @(foreach ($i in $items) {
+  Stage "Installing $($i.name)"
+  $saved = ''
+  if ($i.inf -match '^oem\d+\.inf$') {
+    $dest = Join-Path $env:CS_BACKUP $i.inf
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    & $env:CS_PNPUTIL /export-driver $i.inf $dest 2>&1 | Out-Null
+    if ($LASTEXITCODE -eq 0) { $saved = $dest }
+  }
+  $o = & $env:CS_PNPUTIL /add-driver (Join-Path $i.dir '*.inf') /subdirs /install 2>&1 | Out-String
+  @{ id = $i.id; code = $LASTEXITCODE; text = $o.Trim(); backup = $saved } })
+Save @{ results = $res; restore_point = $rp }
 """
 
-PS_WU_INSTALL = r"""
-$ids = $env:CS_IDS -split ','
-function Stage($t) { [IO.File]::WriteAllText($out, "STAGE:$t") }
-Stage 'Looking up the drivers again'
-$s = New-Object -ComObject Microsoft.Update.Session
-$r = $s.CreateUpdateSearcher().Search("IsInstalled=0 and Type='Driver'")
-$col = New-Object -ComObject Microsoft.Update.UpdateColl
-foreach ($u in $r.Updates) { if ($ids -contains $u.Identity.UpdateID -and $u.EulaAccepted) { [void]$col.Add($u) } }
-if ($col.Count -eq 0) { Save @{ results = @(); reboot = $false }; exit 0 }
-Stage "Downloading $($col.Count) driver(s)"
-$d = $s.CreateUpdateDownloader(); $d.Updates = $col; [void]$d.Download()
-Stage "Installing $($col.Count) driver(s)"
-$i = $s.CreateUpdateInstaller(); $i.Updates = $col; $ir = $i.Install()
-$res = @(for ($n = 0; $n -lt $col.Count; $n++) { $x = $ir.GetUpdateResult($n)
-  @{ id = [string]$col.Item($n).Identity.UpdateID; code = [int]$x.ResultCode; hr = [int64]$x.HResult } })
-Save @{ results = $res; reboot = [bool]$ir.RebootRequired }
-"""
-WU_RESULT = {2: "Installed.", 3: "Installed, with some errors.", 4: "Failed.", 5: "Stopped."}
+
+# Standard IDs that every PC's parts share (a battery, a lid, a USB hub): a driver found for one of these
+# belongs to another maker's PC (a Surface battery driver for any laptop's battery), so they are skipped.
+GENERIC_ID = re.compile(r"^(ACPI\\(PNP|ACPI|MSFT|VEN_PNP|VEN_ACPI|VEN_MSFT)|USB\\(ROOT_HUB|CLASS_|COMPOSITE))", re.I)
+
+
+def _version(text):
+    """'31.0.101.5592' -> (31, 0, 101, 5592); None if it isn't a version."""
+    m = re.search(r"\d+(?:\.\d+){1,3}", text or "")
+    return tuple(int(x) for x in m.group(0).split(".")) if m else None
+
+
+def _fetch(url, data=None, timeout=30):
+    req = urllib.request.Request(url, data=data, headers=dict(UA, **({"Content-Type": "application/x-www-form-urlencoded"}
+                                                                       if data else {})))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def catalog_search(query, max_pages=10):
+    """The catalog's driver rows for a hardware ID: id, title, products, classification, date, version, size.
+    The catalog shows 25 rows a page, not newest first: every page is read (up to max_pages)."""
+    url = CATALOG + "Search.aspx?q=" + urllib.parse.quote(query)
+    page = _search_page(url)
+    rows = _rows(page)
+    m = re.search(r"\(page 1 of (\d+)\)", page)
+    for n in range(1, min(int(m.group(1)) if m else 1, max_pages)):
+        rows += _rows(_search_page(f"{url}&p={n}"))
+    return rows
+
+
+def _search_page(url):
+    page = _fetch(url)
+    if "Too many search requests" in page:
+        raise CatalogBusy("The Microsoft Update Catalog is busy")
+    return page
+
+
+def _cache_read():
+    try:
+        with open(CATALOG_CACHE, encoding="utf-8") as f:
+            data = json.load(f)
+        limit = time.time() - CACHE_HOURS * 3600
+        return {k: v for k, v in data.items() if isinstance(v, dict) and v.get("t", 0) > limit}
+    except (OSError, ValueError):
+        return {}
+
+
+def _cache_write(cache):
+    try:
+        os.makedirs(DRIVER_WORK, exist_ok=True)
+        with open(CATALOG_CACHE, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+    except OSError:
+        pass
+
+
+def _rows(page):
+    rows = []
+    for m in re.finditer(r'<tr id="([0-9a-f\-]{36})_R\d+"(.*?)</tr>', page, re.S):
+        cells = [" ".join(html.unescape(re.sub(r"<[^>]+>", " ", c)).split())
+                 for c in re.findall(r"<td[^>]*>(.*?)</td>", m.group(2), re.S)]
+        if len(cells) < 7:
+            continue
+        title, products, cls, date, version, size = cells[1:7]
+        try:
+            day = datetime.datetime.strptime(date, "%m/%d/%Y").date().isoformat()
+        except ValueError:
+            continue
+        sm = re.search(r"(\d+)\s*$", size)
+        rows.append({"id": m.group(1), "title": title, "products": products, "classification": cls, "date": day,
+                     "version": version if _version(version) else (re.findall(r"\d+(?:\.\d+){2,3}", title) or [""])[-1],
+                     "size": int(sm.group(1)) if sm else 0})
+    return rows
+
+
+def _fits_this_pc(row):
+    """A driver for Windows 10 or 11 on x64 PCs (not ARM64, not a server-only package)."""
+    prod = row["products"].lower()
+    if "driver" not in row["classification"].lower() or "arm64" in prod:
+        return False
+    return any(w in prod for w in ("windows 11", "windows 10", "windows - client", "vibranium", "germanium"))
+
+
+def _queries(hwid):
+    """The device's hardware ID, then the same without its revision (drivers often list that one)."""
+    out = [hwid]
+    short = re.sub(r"&REV_[0-9A-Fa-f]+$", "", hwid)
+    if short != hwid:
+        out.append(short)
+    return out
+
+
+def _newest(device, found):
+    """The best catalog driver newer than the device's: a higher version and not an older date."""
+    have, have_date = _version(device["version"]), device["date"]
+    best = None
+    for r in found:
+        v = _version(r["version"])
+        if not v or not have or len(v) != len(have) or v <= have or (have_date and r["date"] < have_date):
+            continue
+        if best is None or (v, r["date"]) > (_version(best["version"]), best["date"]):
+            best = r
+    return best
+
+
+def download_url(update_id):
+    """The catalog's download link for an update, only if it is on Microsoft's download servers."""
+    body = urllib.parse.urlencode({"updateIDs": json.dumps(
+        [{"size": 0, "languages": "", "uidInfo": update_id, "updateID": update_id}])}).encode()
+    page = _fetch(CATALOG + "DownloadDialog.aspx", data=body)
+    for url in re.findall(r"\.url\s*=\s*'([^']+)'", page):
+        host = (urllib.parse.urlparse(url).hostname or "").lower()
+        if urllib.parse.urlparse(url).scheme in ("http", "https") and host.endswith(DOWNLOAD_HOSTS) \
+                and url.lower().endswith(".cab"):
+            return url
+    return None
 
 
 def _env_script(script, env):
@@ -359,6 +509,7 @@ class Drivers:
         self.store_job = tasks.Job("A driver store task")
         self.devices_job = tasks.Job("A device task")
         self.updates = None
+        self.checked = self.missed = 0
         self.ghosts = None
 
     # ------------------------------------------------------------ reading
@@ -381,58 +532,185 @@ class Drivers:
         return info
 
     def status(self):
-        return {"updates": self.updates, "ghosts": self.ghosts, "admin": winapi.is_admin(),
+        return {"updates": self.updates, "checked": self.checked, "missed": self.missed, "ghosts": self.ghosts, "admin": winapi.is_admin(),
                 "jobs": {"updates": self.updates_job.status(), "store": self.store_job.status(),
                          "devices": self.devices_job.status()}}
 
-    # ------------------------------------------------------------ Windows Update
+    # ------------------------------------------------------------ driver updates
     def search(self):
         self.updates_job.start("search", self._search)
 
     def _search(self, job):
-        job.stage = "Asking Windows Update for drivers (this takes a minute or two)"
+        job.stage, job.percent = "Reading the drivers of your devices", 0
         try:
-            items = tasks.query(PS_WU_SEARCH, timeout=600) or []
+            devices = tasks.query(PS_DEVICES, timeout=120) or []
         except RuntimeError as e:
-            return {"ok": False, "message": f"Windows Update did not answer: {e}"}
-        self.updates = [u for u in items if not u["hidden"]]
+            return {"ok": False, "message": f"Could not read the devices: {e}"}
+        devices = devices if isinstance(devices, list) else [devices]
+        by_hwid = {}
+        for d in devices:
+            if not GENERIC_ID.match(d["hwid"]):
+                by_hwid.setdefault(d["hwid"].upper(), []).append(d)
+        cache = _cache_read()
+        found, errors, done, lock = {}, [], [0], threading.Lock()
+
+        def look(hwid):
+            rows = None
+            if hwid in cache:
+                rows = cache[hwid]["rows"]
+            else:
+                for attempt in range(4):
+                    try:
+                        rows = []
+                        for q in _queries(hwid):
+                            rows = [r for r in catalog_search(q) if _fits_this_pc(r)]
+                            if rows:
+                                break
+                        break
+                    except CatalogBusy:  # it lets searches through again after a short wait
+                        rows = None
+                        if attempt < 3:
+                            time.sleep(20 * (attempt + 1))
+                    except OSError as e:  # no internet, or the catalog is down
+                        rows = None
+                        errors.append(str(e))
+                        break
+            with lock:
+                done[0] += 1
+                if rows is not None:
+                    cache[hwid] = {"t": cache.get(hwid, {}).get("t") or time.time(), "rows": rows}
+                job.percent = 100 * done[0] / max(len(by_hwid), 1)
+                job.stage = f"Looking up drivers in the Microsoft Update Catalog ({done[0]} of {len(by_hwid)} devices)"
+            return hwid, rows
+
+        with ThreadPoolExecutor(3) as pool:  # few at a time: the catalog limits searches
+            for hwid, rows in pool.map(look, by_hwid):
+                found[hwid] = rows
+        _cache_write(cache)
+        missed = [h for h, rows in found.items() if rows is None]
+        if by_hwid and len(missed) == len(by_hwid):
+            why = f"Check the internet connection and try again. ({errors[0]})" if errors else \
+                "It allows only so many searches at a time: try again in a few minutes."
+            return {"ok": False, "message": f"The Microsoft Update Catalog did not answer. {why}"}
+        updates = []
+        for hwid, devs in by_hwid.items():
+            for d in devs:
+                best = _newest(d, found.get(hwid) or [])
+                if best:
+                    updates.append({"id": best["id"], "device_id": d["device"], "name": d["name"] or best["title"],
+                                    "cls": d["cls"], "provider": d["provider"], "installed": d["version"],
+                                    "installed_date": d["date"], "inf": d["inf"], "hwid": d["hwid"],
+                                    "title": best["title"], "version": best["version"], "date": best["date"],
+                                    "size": best["size"], "products": best["products"]})
+        self.updates = updates
+        self.checked = sum(len(by_hwid[h]) for h in found if found[h] is not None)
+        self.missed = sum(len(by_hwid[h]) for h in missed)
         return {"ok": True}
 
     def install(self, ids):
-        known = {u["id"]: u for u in self.updates or []}
-        chosen = [known[i] for i in ids if i in known and re.fullmatch(r"[0-9a-fA-F\-]{36}", i)]
+        known = {u["device_id"]: u for u in self.updates or []}
+        chosen = [known[i] for i in dict.fromkeys(ids) if i in known]
         if not chosen:
-            raise ValueError("Search again and choose drivers from the list.")
+            raise ValueError("Scan again and choose drivers from the list.")
         self.updates_job.start("install", self._install, chosen)
 
-    def _install(self, job, chosen):
-        job.stage = "Waiting for administrator permission"
-
-        def poll(text):
-            if text.startswith("STAGE:"):
-                job.stage = text[6:]
-        code, text = tasks.ps_script(_env_script(PS_WU_INSTALL, {"CS_IDS": ",".join(u["id"] for u in chosen)}),
-                                     admin=True, on_poll=poll)
+    def _download(self, job, u, n, total):
+        """Download and unpack one driver; returns its folder, or raises ValueError with a reason."""
+        job.stage = f"Downloading {u['name']} ({n} of {total})"
         try:
-            data = json.loads(text)
-        except ValueError:
-            return {"ok": False, "message": text or f"Windows Update stopped with code {code}."}
-        if "error" in data:
-            return {"ok": False, "message": data["error"]}
-        done = {r["id"]: r for r in data.get("results", [])}
-        results = []
-        for u in chosen:
-            r = done.get(u["id"])
-            if r is None:
-                msg = "Its license must be accepted in Windows Update first." if not u["eula"] else \
-                    "Windows Update no longer offers it."
-                results.append({"name": u["title"], "ok": False, "message": msg})
+            url = download_url(u["id"])
+        except OSError as e:
+            raise ValueError(f"The catalog did not answer: {e}")
+        if not url:
+            raise ValueError("Microsoft no longer offers this driver for download.")
+        folder = os.path.join(DRIVER_WORK, u["id"])
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder, exist_ok=True)
+        cab = os.path.join(folder, "driver.cab")
+        sha1 = hashlib.sha1()
+        req = urllib.request.Request(url, headers=UA)
+        with urllib.request.urlopen(req, timeout=60) as r, open(cab, "wb") as f:
+            size, got = int(r.headers.get("Content-Length") or u["size"] or 0), 0
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                sha1.update(chunk)
+                got += len(chunk)
+                if size:
+                    job.stage = f"Downloading {u['name']} ({n} of {total}): {100 * got // size}%"
+        name_hash = re.search(r"_([0-9a-f]{40})\.cab$", url.lower())
+        if name_hash and sha1.hexdigest() != name_hash.group(1):
+            raise ValueError("The download was damaged (its hash does not match). Try again.")
+        job.stage = f"Unpacking {u['name']}"
+        out = os.path.join(folder, "files")
+        os.makedirs(out, exist_ok=True)
+        r = subprocess.run([EXPAND, "-F:*", cab, out], capture_output=True, creationflags=0x08000000)
+        if r.returncode != 0 or not _has_inf(out) and not any(f.lower().endswith(".inf")
+                                                              for _, _, fs in os.walk(out) for f in fs):
+            raise ValueError("The download holds no driver.")
+        return out
+
+    def _install(self, job, chosen):
+        results, ready = [], []
+        for n, u in enumerate(chosen, 1):
+            job.percent = 100 * (n - 1) / len(chosen)
+            try:
+                ready.append(dict(u, dir=self._download(job, u, n, len(chosen))))
+            except (ValueError, OSError) as e:
+                results.append({"name": u["name"], "ok": False, "message": str(e)})
+                cleaner.log_action("driver_update", name=u["name"], ok=False, reason=str(e)[:300])
+        reboot, rp_error = False, ""
+        if ready:
+            job.stage, job.percent = "Waiting for administrator permission", 90
+            backup = os.path.join(DRIVER_BACKUP, datetime.datetime.now().strftime("%Y-%m-%d %H-%M-%S"))
+            items = [{"id": u["device_id"], "name": u["name"], "inf": u["inf"], "dir": u["dir"]} for u in ready]
+
+            def poll(text):
+                if text.startswith("STAGE:"):
+                    job.stage = text[6:]
+            code, text = tasks.ps_script(_env_script(PS_DRIVER_INSTALL, {
+                "CS_ITEMS": json.dumps(items), "CS_BACKUP": backup, "CS_PNPUTIL": PNPUTIL}), admin=True, on_poll=poll)
+            try:
+                data = json.loads(text)
+            except ValueError:
+                data = {"error": text or f"The installer stopped with code {code}."}
+            if "error" in data:
+                for u in ready:
+                    results.append({"name": u["name"], "ok": False, "message": data["error"]})
             else:
-                results.append({"name": u["title"], "ok": r["code"] in (2, 3),
-                                "message": WU_RESULT.get(r["code"], f"Result {r['code']}, error {r['hr']:#x}.")})
-            cleaner.log_action("driver_update", name=u["title"], ok=results[-1]["ok"])
-        self._search(job)
-        return {"ok": all(r["ok"] for r in results), "results": results, "reboot": bool(data.get("reboot"))}
+                rp_error = data.get("restore_point") or ""
+                runs = data.get("results") or []
+                runs = {r["id"]: r for r in (runs if isinstance(runs, list) else [runs])}
+                try:  # what each device uses now: the only sure sign the new driver took over
+                    now = tasks.query(_env_script(PS_VERSIONS, {"CS_IDS": "|".join(u["device_id"] for u in ready)})) or []
+                    now = {d["device"]: d["version"] for d in (now if isinstance(now, list) else [now])}
+                except RuntimeError:
+                    now = {}
+                for u in ready:
+                    r = runs.get(u["device_id"], {})
+                    code = r.get("code")
+                    reboot = reboot or code == 3010
+                    if _version(now.get(u["device_id"], "")) == _version(u["version"]):
+                        ok, msg = True, f"Updated to {u['version']}."
+                    elif code == 3010:
+                        ok, msg = True, f"Installed. Restart Windows to start using {u['version']}."
+                    elif code == 0:
+                        ok, msg = False, "Windows kept the current driver (it ranks it as a better match for this device)."
+                    else:
+                        ok, msg = False, (r.get("text", "").splitlines() or [f"pnputil stopped with code {code}."])[-1]
+                    if r.get("backup"):
+                        msg += f" The old driver is saved in {r['backup']}."
+                    results.append({"name": u["name"], "ok": ok, "message": msg})
+                    cleaner.log_action("driver_update", name=f"{u['name']} {u['installed']} to {u['version']}", ok=ok,
+                                       **({} if ok else {"reason": msg[:300]}))
+        for u in ready:
+            shutil.rmtree(os.path.dirname(u["dir"]), ignore_errors=True)
+        installed = {u["name"] for u in ready} & {r["name"] for r in results if r["ok"]}
+        self.updates = [u for u in self.updates or [] if u["name"] not in installed]
+        return {"ok": all(r["ok"] for r in results), "results": results, "reboot": reboot,
+                "restore_point": rp_error}
 
     # ------------------------------------------------------------ driver store
     def remove_old(self, infs):

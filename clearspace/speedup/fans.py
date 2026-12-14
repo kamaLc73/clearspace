@@ -1,94 +1,18 @@
-"""Fan control, two ways.
-
-- Windows' power mode (Settings > System > Power): Quiet, Balanced or Performance. The PC's own
-  fan curve follows it. Any PC, no administrator rights.
-- HP OMEN and Victus laptops: the Max fan switch and the fan speeds, from the BIOS through HP's WMI
-  interface (the calls HP's OMEN Gaming Hub and Linux's hp-wmi driver make). Needs administrator.
-  Only three calls are made: read the fan speeds (0x2D), read Max fan (0x26), set Max fan (0x27, on
-  or off). Nothing else is ever sent to the BIOS. HP's OMEN service may also change Max fan by itself.
+"""Fan control on HP OMEN and Victus laptops: the Max fan switch and the fan speeds, from the BIOS
+through HP's WMI interface (the calls HP's OMEN Gaming Hub and Linux's hp-wmi driver make). Needs
+administrator. Only three calls are made: read the fan speeds (0x2D), read Max fan (0x26), set Max fan
+(0x27, on or off). Nothing else is ever sent to the BIOS. HP's OMEN service may also change Max fan by itself.
 """
-import ctypes
 import json
 import os
 import subprocess
 import time
 import winreg
-from ctypes import wintypes
 
 from clearspace.core import cleaner
 
 STATE = os.path.join(cleaner.DATA_DIR, "fans.json")  # the last Max fan state and speeds read as administrator
 NO_WINDOW = 0x08000000
-
-# ---------------------------------------------------------------- Windows power mode
-
-
-class _GUID(ctypes.Structure):
-    _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort), ("Data3", ctypes.c_ushort),
-                ("Data4", ctypes.c_ubyte * 8)]
-
-
-def _guid(text):
-    g = _GUID()
-    ctypes.windll.ole32.CLSIDFromString("{" + text + "}", ctypes.byref(g))
-    return g
-
-
-def _text(g):
-    return "%08x-%04x-%04x-%s-%s" % (g.Data1, g.Data2, g.Data3, bytes(g.Data4[:2]).hex(), bytes(g.Data4[2:]).hex())
-
-
-MODES = (  # key, label, Windows' power mode overlay
-    ("quiet", "Quiet", "961cc777-2547-4f9d-8174-7d86181b8a7a"),        # Best power efficiency
-    ("balanced", "Balanced", "00000000-0000-0000-0000-000000000000"),  # Balanced
-    ("performance", "Performance", "ded574b5-45a0-4f42-8737-46345c09c238"),  # Best performance
-)
-
-try:
-    _pp = ctypes.WinDLL("powrprof")
-    _pp.PowerGetEffectiveOverlayScheme.argtypes = [ctypes.POINTER(_GUID)]
-    _pp.PowerGetEffectiveOverlayScheme.restype = wintypes.DWORD
-    _pp.PowerSetActiveOverlayScheme.argtypes = [_GUID]
-    _pp.PowerSetActiveOverlayScheme.restype = wintypes.DWORD
-except (OSError, AttributeError):  # Windows before 10 1709 has no power modes
-    _pp = None
-
-
-def power_mode():
-    """'quiet', 'balanced' or 'performance'; None if this PC has no power modes."""
-    if not _pp:
-        return None
-    g = _GUID()
-    if _pp.PowerGetEffectiveOverlayScheme(ctypes.byref(g)) != 0:
-        return None
-    current = _text(g)
-    return next((key for key, _, guid in MODES if guid == current), None)
-
-
-def _on_battery():
-    class _Status(ctypes.Structure):
-        _fields_ = [("ac", ctypes.c_ubyte), ("flag", ctypes.c_ubyte), ("pct", ctypes.c_ubyte),
-                    ("saver", ctypes.c_ubyte), ("life", ctypes.c_ulong), ("full", ctypes.c_ulong)]
-    st = _Status()
-    return bool(ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st))) and st.ac == 0
-
-
-def set_power_mode(key):
-    """Choose the power mode for the current power source (plugged in or battery), as Settings does.
-    Returns True if Windows now uses it; some PCs keep another mode (an energy saver or the maker's app)."""
-    guid = next((guid for k, _, guid in MODES if k == key), None)
-    if not _pp or guid is None:
-        return False
-    g = _guid(guid)
-    name = "PowerSetUserConfigured%sPowerMode" % ("DC" if _on_battery() else "AC")
-    fn = getattr(_pp, name, None)  # Windows 11 24H2 and later
-    if fn is not None:
-        fn.argtypes, fn.restype = [ctypes.POINTER(_GUID)], wintypes.DWORD
-        fn(ctypes.byref(g))
-    else:
-        _pp.PowerSetActiveOverlayScheme(g)
-    return power_mode() == key
-
 
 # ---------------------------------------------------------------- HP OMEN / Victus BIOS
 

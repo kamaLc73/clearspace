@@ -557,7 +557,7 @@ class Uninstaller:
             result = {"key": a["key"], "name": a["name"], "removed": removed, "message": msg,
                       "leftovers": found, "admin": winapi.is_admin()}
             cleaner.log_action("uninstall", name=a["name"], path=a["location"], freed=a["size"] if removed else 0,
-                               ok=removed)
+                               ok=removed, **({} if removed else {"reason": msg[:300]}))
             if removed:
                 self.inv.items = [x for x in self.inv.items if x is not a]
             return result
@@ -593,8 +593,9 @@ class Uninstaller:
             if self._stop:
                 return False, "Stopped waiting. Refresh the list to see if it was removed."
         # Many uninstallers hand over to a copy of themselves and exit at once: wait for the entry to go.
-        # One that ran for a while and closed was finished or cancelled: wait only for the registry.
-        deadline = time.time() + (15 * 60 if time.time() - began < 10 else 90)
+        # One that ran for a while and closed was finished or cancelled: some remove their entry minutes
+        # later (Rockstar Games Launcher), so wait a few minutes for the registry.
+        deadline = time.time() + (15 * 60 if time.time() - began < 10 else 5 * 60)
         while time.time() < deadline:
             if not _key_exists(a["key"]):
                 return True, "Uninstalled"

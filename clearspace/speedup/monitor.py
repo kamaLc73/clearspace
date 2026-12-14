@@ -465,7 +465,7 @@ def pct(v):
 
 BG, LINE, TEXT, MUTED = "#202020", "#3b3b3b", "#e4e4e4", "#9a9a9a"
 ACCENT, WARN, BAD, HOVER = "#3d8ee0", "#d6a536", "#e0605a", "#2e2e2e"
-CHIP, CHIP_ON = "#2b2b2b", "#24405e"  # the fan buttons, and the one in use
+CHIP, CHIP_ON = "#2b2b2b", "#24405e"  # the Max fan button, off and on
 SEE_THROUGH = 0.82  # window opacity when the mouse is not over the bar
 TOP = 5  # programs listed in Details
 
@@ -701,33 +701,21 @@ class Bar:
                 pair.insert(0, v)
             self.io[key] = pair
             row += 1
-        # FANS: Windows' power mode (the fans follow it), and on HP OMEN / Victus the BIOS Max fan switch
-        line = tk.Frame(body, bg=BG)
-        line.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(6), 0))
-        tk.Label(line, text="FANS", font=self.f_head, fg=MUTED, bg=BG, anchor="w").pack(side="left")
-        self.fan_rpm = tk.Label(line, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="e")
-        self.fan_rpm.pack(side="right")
-        row += 1
-        chips = tk.Frame(body, bg=BG)
-        chips.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(4), 0))
-        self.mode_chips = {}
-        if fans.power_mode() is not None:
-            for key, label, _ in fans.MODES:
-                chip = tk.Label(chips, text=label, font=self.f_text, fg=MUTED, bg=CHIP, padx=p(7), pady=p(2),
-                                cursor="hand2")
-                chip.pack(side="left", padx=(0, p(4)))
-                chip.bind("<Button-1>", lambda e, k=key: self._set_mode(k))
-                self.mode_chips[key] = chip
+        # FANS, on HP OMEN / Victus: the speeds and the BIOS Max fan switch
         self.max_fan = None
         self.fan_job = None
         if fans.hp_gaming():
-            self.max_fan = tk.Label(chips, text="Max fan", font=self.f_text, fg=MUTED, bg=CHIP, padx=p(7),
+            line = tk.Frame(body, bg=BG)
+            line.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(6), 0))
+            tk.Label(line, text="FANS", font=self.f_head, fg=MUTED, bg=BG, anchor="w").pack(side="left")
+            self.max_fan = tk.Label(line, text="Max fan", font=self.f_text, fg=MUTED, bg=CHIP, padx=p(7),
                                     pady=p(2), cursor="hand2")
             self.max_fan.pack(side="right")
             self.max_fan.bind("<Button-1>", lambda e: self._toggle_max_fan())
+            self.fan_rpm = tk.Label(line, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="e")
+            self.fan_rpm.pack(side="right", padx=(0, p(10)))
             self._show_max_fan(fans.last())
-        row += 1
-        self._show_mode()
+            row += 1
         links = tk.Frame(body, bg=BG)
         links.grid(row=row, column=0, columnspan=3, sticky="we", pady=(p(8), 0))
         for text, fn, side in (("Open Clearspace", open_clearspace, "left"),
@@ -1024,7 +1012,6 @@ class Bar:
         self._save()
 
     def _update_details(self, m):
-        self._show_mode()  # it can also change in Settings
         if self.max_fan and not self.fan_job:
             self._show_max_fan(fans.last())  # an old reading is dropped: HP's service changes it too
         progs = self.programs.sample()
@@ -1050,18 +1037,6 @@ class Bar:
         if need > self.h_full:  # program icons made the rows taller: show everything
             self.h_full = need
             self.root.geometry(f"{self.w}x{need}")
-
-    def _show_mode(self):
-        mode = fans.power_mode()
-        for key, chip in self.mode_chips.items():
-            on = key == mode
-            chip.configure(bg=CHIP_ON if on else CHIP, fg=TEXT if on else MUTED)
-
-    def _set_mode(self, key):
-        ok = fans.set_power_mode(key)
-        self._show_mode()
-        if not ok:
-            self._tip("Windows kept its current power mode on this PC", 4000, "result")
 
     def _show_max_fan(self, state):
         if not self.max_fan:

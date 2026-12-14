@@ -43,9 +43,7 @@ from clearspace.setup import updater
 from clearspace.clean import shortcuts
 from clearspace.maintain import software
 from clearspace.speedup import startup
-from clearspace.clean import sysfiles
 from clearspace.core import winapi
-from clearspace.clean import winupdate
 from clearspace.clean.apps import Inventory, Uninstaller, read_programs
 from clearspace.clean.dupes import DuplicateFinder
 from clearspace.clean.projects import ProjectJunkFinder
@@ -323,14 +321,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"running": junk_cache["running"], "data": junk_cache["data"]})
         if route == "browsers":
             return self._json(browsers.measure())
-        if route == "winupdate":
-            return self._json(winupdate.status())
-        if route == "winupdate/status":
-            return self._json(winupdate.servicing.status())
         if route == "startup":
             return self._json(startup.list_items())
-        if route == "sysfiles":
-            return self._json(sysfiles.status())
         if route == "schedule":
             return self._json({**schedule.status(), "items": [r["name"] for r in schedule.safe_rules(False)]})
         if route == "log":
@@ -458,17 +450,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"results": orphans.remove(body.get("paths", []))})
             if route == "browsers/clean":
                 return self._json({"results": browsers.clean(body.get("ids", []), body.get("kinds", []))})
-            if route == "winupdate/start":
-                winupdate.servicing.start(body["action"], bool(body.get("reset_base")))
-                return self._json({"ok": True})
             if route == "startup/toggle":
                 return self._json(startup.toggle(body["id"], bool(body["enable"]), body.get("name", "")))
-            if route == "sysfiles/hibernation":
-                sysfiles.set_hibernation(body["mode"])
-                return self._json({"ok": True})
-            if route == "sysfiles/pagefile":
-                sysfiles.set_pagefile(body["mode"], body.get("initial_mb", 0), body.get("max_mb", 0))
-                return self._json({"ok": True})
             if route == "schedule":
                 return self._json(schedule.set_schedule(body["frequency"], body.get("day", "Sunday"),
                                                         body.get("time", "12:00")))
