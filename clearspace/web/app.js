@@ -140,6 +140,7 @@ async function command(cmd) {
   if (cmd === "refresh") return refresh();
   if (cmd === "theme-dark") return applyTheme("dark");
   if (cmd === "theme-light") return applyTheme("light");
+  if (cmd.startsWith("text-")) return setTextSize(cmd.slice(5));
   if (cmd === "admin") return restartAdmin();
   if (cmd === "exit") return quit();
   if (cmd === "monitor") return toggleMonitor();
@@ -179,6 +180,27 @@ async function quit() {
   setTimeout(() => {
     document.body.innerHTML = '<p style="padding:24px">Clearspace has stopped. You can close this window.</p>';
   }, 300);
+}
+
+// ---------------------------------------------------------------- text size
+// Edge scales the whole window (text, buttons, rows) when its window starts: a change needs a restart.
+let textSize = "";
+function showTextSize(size) {
+  textSize = size;
+  ["normal", "large", "larger"].forEach(s => $(`#m-text-${s}`).classList.toggle("on", s === size));
+}
+api("window/text_size").then(r => showTextSize(r.size)).catch(() => {});
+async function setTextSize(size) {
+  if (size === textSize) return;
+  try { showTextSize((await api("window/text_size", { size })).size); } catch (e) { return fail("Cannot change the text size", e); }
+  const now = await dialog({
+    title: "Text size",
+    body: "<p>The new size applies when the Clearspace window opens again.</p><p>Searches and scans in progress are stopped.</p>",
+    ok: "Restart now", cancel: "Later",
+  });
+  if (!now) return;
+  updating = true;  // the window closes on purpose: no "lost connection" message
+  try { await api("window/restart", {}); } catch (e) { updating = false; fail("Restart failed", e); }
 }
 
 // ---------------------------------------------------------------- theme

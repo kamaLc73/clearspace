@@ -7,6 +7,7 @@ Run:  python app.py             (opens the UI in your browser)
 Run as administrator to clean Windows' own folders.
 """
 import argparse
+import ctypes
 import json
 import mimetypes
 import multiprocessing
@@ -29,6 +30,7 @@ import clearspace
 from clearspace.clean import browsers
 from clearspace.core import cleaner
 from clearspace.core import icons
+from clearspace.core import tasks
 from clearspace.maintain import drivers
 from clearspace.maintain import extensions
 from clearspace.clean import extras
@@ -105,6 +107,7 @@ def shortcuts_scan():
 
 
 GET_ROUTES = {  # route -> function(query) for the maintenance views
+    "window/text_size": lambda q: {"size": text_size()},
     "software": lambda q: programs_sw.status(),
     "drivers": lambda q: devices.status(),
     "drivers/problems": lambda q: devices.problems(),
@@ -148,6 +151,7 @@ def _export_usage(b):
 
 
 POST_ROUTES = {  # route -> function(body)
+    "window/text_size": lambda b: set_text_size(str(b.get("size", ""))),
     "software/check": _ok(lambda b: programs_sw.check()),
     "software/install": _ok(lambda b: programs_sw.install(list(b["ids"]))),
     "software/stop": _ok(lambda b: setattr(programs_sw, "stop", True)),
@@ -481,6 +485,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return None
+            if route == "window/restart":
+                # a new copy waits for this one to stop, then opens a window with the new text size
+                port = str(self.server.server_port)
+                cmd = [os.path.abspath(sys.executable)] + ([] if cleaner.FROZEN else [
+                    os.path.join(cleaner.ROOT, "app.py"), "--window"]) + ["--restart-window", "--port", port]
+                monitor.launch(cmd)
+                self._json({"ok": True})
+
+                def stop():
+                    time.sleep(0.5)
+                    close_window_edge()  # before stopping: this process ends when the server does
+                    self.server.shutdown()
+                threading.Thread(target=stop, daemon=True).start()
+                return None
             if route == "quit":
                 self._json({"ok": True})
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -544,16 +562,68 @@ def trim_profile(profile):
             shutil.rmtree(path, ignore_errors=True)
 
 
+# Text size of the window: Edge scales the whole page (text, buttons, rows) like its own zoom, on top
+# of Windows' display scaling. Edge reads it when the window's Edge starts.
+TEXT_SIZE_FILE = os.path.join(cleaner.DATA_DIR, "window.json")
+TEXT_SIZES = {"normal": 1.0, "large": 1.1, "larger": 1.2}
+DEFAULT_TEXT_SIZE = "large"
+
+
+def text_size():
+    try:
+        with open(TEXT_SIZE_FILE, encoding="utf-8") as f:
+            size = json.load(f).get("text_size")
+        return size if size in TEXT_SIZES else DEFAULT_TEXT_SIZE
+    except (OSError, ValueError, AttributeError):
+        return DEFAULT_TEXT_SIZE
+
+
+def set_text_size(size):
+    if size not in TEXT_SIZES:
+        raise ValueError("Unknown text size")
+    os.makedirs(os.path.dirname(TEXT_SIZE_FILE), exist_ok=True)
+    with open(TEXT_SIZE_FILE, "w", encoding="utf-8") as f:
+        json.dump({"text_size": size}, f)
+    return {"size": size}
+
+
+def _scale_flags():
+    """Edge's scale for the window: Windows' display scale times the chosen text size."""
+    extra = TEXT_SIZES[text_size()]
+    if extra == 1.0:
+        return []  # Windows' own scaling, per monitor
+    try:
+        system = ctypes.windll.shcore.GetScaleFactorForDevice(0) / 100 or 1.0
+    except (OSError, AttributeError):
+        system = 1.0
+    return [f"--force-device-scale-factor={round(system * extra, 3)}"]
+
+
+def window_profile():
+    # A separate profile keeps the window apart from the user's own Edge windows and settings.
+    return os.path.join(cleaner.APP_DATA, "window-admin" if winapi.is_admin() else "window")
+
+
+def close_window_edge():
+    """End the Edge that shows Clearspace's window (only the one using Clearspace's own profile), so
+    the next window starts with new settings. Returns once it has gone (or after 10 seconds)."""
+    script = ("$p = $env:CS_PROFILE; Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+              "Where-Object { $_.CommandLine -and $_.CommandLine.Contains('--user-data-dir=' + $p) } | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    subprocess.run([tasks.POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script],
+                   env=dict(os.environ, CS_PROFILE=window_profile()), creationflags=0x08000000,
+                   capture_output=True, timeout=30)
+
+
 def open_window(url):
     """Open the UI in an app window. Returns the window's process, or None if a browser tab was used."""
     edge = find_edge()
     if not edge:
         webbrowser.open(url)
         return None
-    # A separate profile keeps the window apart from the user's own Edge windows and settings.
-    profile = os.path.join(cleaner.APP_DATA, "window-admin" if winapi.is_admin() else "window")
+    profile = window_profile()
     trim_profile(profile)
-    return subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--start-maximized",
+    return subprocess.Popen([edge, f"--app={url}", f"--user-data-dir={profile}", "--start-maximized", *_scale_flags(),
                              "--no-first-run", "--no-default-browser-check", "--disable-sync",
                              # keep checking in while minimized or covered
                              "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
@@ -639,6 +709,7 @@ def main():
     parser.add_argument("--monitor", action="store_true", help="show the performance monitor bar")
     parser.add_argument("--fan", choices=("toggle", "max-on", "max-off", "read"), help=argparse.SUPPRESS)  # HP Max fan
     parser.add_argument("--reattach", action="store_true", help=argparse.SUPPRESS)  # after an update
+    parser.add_argument("--restart-window", action="store_true", help=argparse.SUPPRESS)  # new text size
     parser.add_argument("--analyze", metavar="FOLDER", help="open Disk usage and scan this folder (Explorer's right-click)")
     args = parser.parse_args()
     if args.uninstall:
@@ -661,8 +732,14 @@ def main():
     window = (args.window or cleaner.FROZEN) and not args.no_browser
     folder = shellmenu.clean_path(args.analyze) if args.analyze else ""
     page = "#analyze=" + urllib.parse.quote(folder) if folder else ""
-    if window and cleaner.FROZEN and not args.reattach:
+    if window and cleaner.FROZEN and not args.reattach and not args.restart_window:
         register_menu()
+    if args.restart_window:  # wait for the copy that started this one to let go of its port
+        for _ in range(100):
+            if not already_running(args.port):
+                break
+            time.sleep(0.2)
+        time.sleep(1.5)  # and for its window's Edge to end
     if args.reattach:
         # Started by an update: take over the port once the old copy has stopped; its window reloads.
         server = None
@@ -682,7 +759,8 @@ def main():
             pass
         server.server_close()
         return
-    if window and cleaner.FROZEN and not winapi.is_admin() and not already_running(args.port):
+    if window and cleaner.FROZEN and not winapi.is_admin() and not already_running(args.port) \
+            and not args.restart_window:  # a restart keeps the rights the window had
         # Clearspace runs as administrator: Windows asks at each start. If you say no, it runs as a
         # standard user. The monitor, the scheduled cleaning and the uninstaller never ask.
         params = f"--port {args.port}" if args.port != 8765 else ""
