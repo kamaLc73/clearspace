@@ -566,7 +566,7 @@ def trim_profile(profile):
 # of Windows' display scaling. Edge reads it when the window's Edge starts.
 TEXT_SIZE_FILE = os.path.join(cleaner.DATA_DIR, "window.json")
 TEXT_SIZES = {"normal": 1.0, "large": 1.1, "larger": 1.2}
-DEFAULT_TEXT_SIZE = "large"
+DEFAULT_TEXT_SIZE = "normal"
 
 
 def text_size():

@@ -226,8 +226,22 @@ function go(view) {
   if (view === "browsers" && !br.data) loadBrowsers();
   if (view === "startup" && !su.data) loadStartup();
   onView[view]?.();
+  autoScan(view);
 }
 const onView = {}, onRefresh = {};  // filled by maint.js
+// Searches that start by themselves the first time their section opens: they only list what they find,
+// nothing is removed without the user pressing a button. Duplicate files and Old large files stay manual
+// (they read many files). view -> [search button, folder box it needs]
+const AUTO_SCAN = { usage: ["#scan-btn", "#scan-path"], leftovers: ["#lo-btn"], shortcuts: ["#sc-btn"],
+  empty: ["#em-btn", "#em-path"], registry: ["#rg-btn"], projects: ["#proj-btn", "#proj-path"] };
+const autoScanned = new Set();
+function autoScan(view) {
+  const [btn, path] = AUTO_SCAN[view] || [];
+  if (!btn || autoScanned.has(view) || $(btn).disabled) return;
+  if (path && !$(path).value.trim()) return;  // the folder is filled in once Clearspace answers: loadSystem retries
+  autoScanned.add(view);
+  $(btn).click();
+}
 $$(".nav [data-view]").forEach(b => b.onclick = () => go(b.dataset.view));
 
 function refresh() {
@@ -443,12 +457,14 @@ async function loadSystem() {
   def("#dupe-path", home);
   def("#stale-path", home);
   def("#proj-path", home + "\\Desktop");
+  if (current === "empty") onView.empty?.();
+  autoScan(current);  // a section opened before its folder was known
   $("#fast-note").innerHTML = sys.admin
     ? "Whole NTFS drives are read from the file table."
     : 'Whole-drive scans are much faster as administrator. <button class="btn small" data-cmd="admin">Restart as administrator</button>';
 }
 $("#drives-table tbody").addEventListener("dblclick", e => { const tr = e.target.closest("tr[data-k]"); if (tr && !e.target.closest("button")) analyze(tr.dataset.k); });
-function analyze(root) { go("usage"); startScan(root); }
+function analyze(root) { autoScanned.add("usage"); go("usage"); startScan(root); }
 
 // ================================================================== junk files
 const junk = { data: null, selected: new Set(), touched: new Set() };
@@ -2050,6 +2066,7 @@ const startView = location.hash.slice(1);
 if (startView.startsWith("analyze=")) {
   const folder = decodeURIComponent(startView.slice(8));
   history.replaceState(null, "", location.pathname);  // a reload doesn't scan again
+  autoScanned.add("usage");  // this folder, not the whole drive
   go("usage");
   if (folder) startScan(folder);
 } else if (startView && $(`.nav [data-view="${CSS.escape(startView)}"]`)) go(startView);
