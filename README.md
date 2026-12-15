@@ -24,7 +24,7 @@ New to cleaning a PC? Read the [beginner guide](docs/GUIDE.md).
 - Text size: View › Normal, Large or Larger
 - Performance monitor on the desktop: RAM, CPU, disk, CPU and GPU temperature, network, the programs using the most, fan speeds and Max fan on HP OMEN / Victus, and a Free up RAM button. It keeps running after you close the app.
 
-<img src="docs/screenshots/monitor.png" alt="Performance monitor bar with its details open" width="475">
+<img src="docs/screenshots/monitor.png" alt="Performance monitor bar with its details open" width="485">
 
 ## Run from source
 
