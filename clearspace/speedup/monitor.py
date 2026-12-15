@@ -715,7 +715,7 @@ class Bar:
             self.fan_rpm = tk.Label(line, text="", font=self.f_text, fg=TEXT, bg=BG, anchor="e")
             self.fan_rpm.pack(side="right", padx=(0, p(10)))
             self.fan_rpm.bind("<Button-1>", lambda e: self._watch_fans())
-            self.fan_watch_asked = 0.0
+            self.fan_watch_asked = time.time()  # the fan task answers within seconds of the monitor starting
             self._show_max_fan(fans.last())
             row += 1
         links = tk.Frame(body, bg=BG)
@@ -1049,9 +1049,9 @@ class Bar:
         rpm = fans.speeds(state)
         if rpm:  # read in the last few seconds
             self.fan_rpm.configure(text=" · ".join(f"{r:,} RPM" for r in rpm), fg=TEXT, cursor="")
-        elif time.time() - self.fan_watch_asked < 20:
-            self.fan_rpm.configure(text="Reading fan speeds…", fg=MUTED, cursor="")
-        else:  # only an administrator can ask HP's BIOS
+        elif time.time() - self.fan_watch_asked < 15:
+            self.fan_rpm.configure(text="", cursor="")
+        else:  # no fan task yet: only an administrator can set it up (Clearspace opened as administrator does)
             self.fan_rpm.configure(text="Show speeds", fg=ACCENT, cursor="hand2")
 
     def _elevated_fan(self, params):
@@ -1065,10 +1065,10 @@ class Bar:
         return winapi.start_elevated(exe, params)
 
     def _watch_fans(self):
-        """Live fan speeds until the monitor closes: one prompt, then a reader asks the BIOS every 3 seconds."""
-        if fans.speeds(fans.last()) or time.time() - self.fan_watch_asked < 20:
+        """Set up the fan task: one prompt, ever. From then on the speeds show by themselves."""
+        if fans.speeds(fans.last()) or time.time() - self.fan_watch_asked < 15:
             return
-        if self._elevated_fan(f"--fan watch --parent {os.getpid()}") is None:
+        if self._elevated_fan("--fan install") is None:
             return  # the user said no to the prompt
         self.fan_watch_asked = time.time()
         self._show_max_fan(fans.last())

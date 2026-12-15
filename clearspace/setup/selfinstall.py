@@ -21,6 +21,7 @@ import time
 import winreg
 
 from clearspace.core import cleaner
+from clearspace.core import winapi
 
 APP_KEY = "Clearspace"
 UNINSTALL_ROOT = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -166,6 +167,20 @@ def uninstall(exe, quiet=False, remove_data=False, key_name=APP_KEY, dirs=None, 
     if st.get("exe") and _same(st["exe"], exe):
         schedule._schtasks("/Delete", "/TN", task, "/F")
         done.append(f"task {task}")
+    # the fan speed task (HP OMEN / Victus): it runs as SYSTEM, so removing it needs administrator
+    try:
+        from clearspace.speedup import fans
+        if fans.task_set_up() and not quiet:
+            job = winapi.start_elevated(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe"),
+                                        fans.remove_command())
+            if job is not None:
+                for _ in range(60):
+                    if job.poll() is not None:
+                        break
+                    time.sleep(0.5)
+                done.append(f"task {fans.FAN_TASK}")
+    except OSError:
+        pass
     # the performance monitor starting with Windows
     try:
         if monitor.remove_autostart(exe):
